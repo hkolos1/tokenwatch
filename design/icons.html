@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TokenWatch Icons</title>
+<style>
+  @font-face { font-family: JB; src: url("../Fonts/JetBrainsMono-ExtraBold.ttf"); font-weight: 800; }
+  @font-face { font-family: JB; src: url("../Fonts/JetBrainsMono-Regular.ttf"); font-weight: 400; }
+  :root { --bg: #0b0b0f; --card: #14141b; --ink: #e9e9f1; --muted: #7d7d92; --line: #23232e; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font-family: JB, ui-monospace, monospace; padding: 40px 16px 80px; }
+  main { max-width: 1100px; margin: 0 auto; }
+  h1 { font-size: 14px; letter-spacing: .3em; margin: 0 0 6px; color: #5EF2FF; }
+  p.sub { color: var(--muted); font-size: 13px; margin: 0 0 36px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 20px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 22px; }
+  .card h2 { font-size: 13px; margin: 0 0 4px; }
+  .card p { font-size: 12px; color: var(--muted); margin: 0 0 18px; line-height: 1.5; }
+  .sizes { display: flex; align-items: flex-end; gap: 18px; }
+  .sizes svg { display: block; filter: drop-shadow(0 8px 18px rgba(0,0,0,.55)); }
+  .dock { margin-top: 18px; padding: 10px 14px; border-radius: 16px; background: rgba(255,255,255,.06); display: inline-flex; gap: 10px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>TOKENWATCH · ICON CONCEPTS v2</h1>
+  <p class="sub">Flatter, crisper, macOS-style. 128 / 64 / 32 px, plus how each sits in a Dock row.</p>
+  <div class="grid" id="grid"></div>
+</main>
+<script>
+const arc = (cx, cy, r, from, to) => {
+  const p = a => [cx + r * Math.cos((a - 90) * Math.PI / 180), cy + r * Math.sin((a - 90) * Math.PI / 180)];
+  const [x1, y1] = p(from), [x2, y2] = p(to);
+  return `M${x1.toFixed(2)} ${y1.toFixed(2)} A${r} ${r} 0 ${to - from > 180 ? 1 : 0} 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`;
+};
+const sq = fill => `<rect x="6" y="6" width="116" height="116" rx="27" fill="${fill}"/><rect x="6.5" y="6.5" width="115" height="115" rx="26.5" fill="none" stroke="#fff" stroke-opacity=".10"/>`;
+const shine = '<rect x="6" y="6" width="116" height="58" rx="27" fill="url(#shine)"/>';
+
+const icons = [
+  { name: '1 · Lit Notch', note: 'Just a MacBook notch outlined by a thin light that is 70% "charged". Quiet, premium, unmistakably notch-native.',
+    defs: '<linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#5EF2FF"/><stop offset="1" stop-color="#9B6BFF"/></linearGradient><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#22222c"/><stop offset="1" stop-color="#08080b"/></linearGradient>',
+    svg: () => sq('url(#bg)') + '<path d="M22 30 H40 Q46 30 46 36 V50 Q46 62 58 62 H70 Q82 62 82 50 V36 Q82 30 88 30 H106" fill="none" stroke="#fff" stroke-opacity=".12" stroke-width="5" stroke-linecap="round"/>' +
+      '<path d="M22 30 H40 Q46 30 46 36 V50 Q46 62 58 62 H70 Q82 62 82 50 V44" fill="none" stroke="url(#g)" stroke-width="5" stroke-linecap="round"/>' +
+      '<text x="64" y="98" text-anchor="middle" font-family="JB" font-weight="800" font-size="20" fill="#fff" fill-opacity=".9">70%</text>' },
+  { name: '2 · Fuel Gauge', note: 'Car-dashboard semicircle, needle sitting near the red zone. Instantly reads as "how much is left".',
+    defs: '<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4f4f7"/><stop offset="1" stop-color="#d9d9e2"/></linearGradient><linearGradient id="z" x1="0" x2="1"><stop offset="0" stop-color="#2fd49b"/><stop offset=".6" stop-color="#ffb13d"/><stop offset="1" stop-color="#ff3b5c"/></linearGradient>',
+    svg: () => sq('url(#bg)') + `<path d="${arc(64, 80, 40, -100, 100)}" fill="none" stroke="url(#z)" stroke-width="10" stroke-linecap="round"/>` +
+      [...Array(11)].map((_, i) => { const a = (-100 + i * 20 - 90) * Math.PI / 180; return `<line x1="${64 + 28 * Math.cos(a)}" y1="${80 + 28 * Math.sin(a)}" x2="${64 + 23 * Math.cos(a)}" y2="${80 + 23 * Math.sin(a)}" stroke="#1a1a22" stroke-opacity=".5" stroke-width="2" stroke-linecap="round"/>`; }).join('') +
+      '<line x1="64" y1="80" x2="91" y2="58" stroke="#1a1a22" stroke-width="5" stroke-linecap="round"/><circle cx="64" cy="80" r="7" fill="#1a1a22"/>' +
+      '<text x="64" y="108" text-anchor="middle" font-family="JB" font-weight="800" font-size="11" fill="#1a1a22" fill-opacity=".55">TOKENS</text>' },
+  { name: '3 · TW Monogram', note: 'Typographic: "TW" in JetBrains Mono ExtraBold with a progress bar underneath. Dev-tool feel, scales perfectly.',
+    defs: '<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1d1b3a"/><stop offset="1" stop-color="#0a0a12"/></linearGradient><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#5EF2FF"/><stop offset="1" stop-color="#9B6BFF"/></linearGradient>',
+    svg: () => sq('url(#bg)') + '<text x="64" y="76" text-anchor="middle" font-family="JB" font-weight="800" font-size="46" letter-spacing="-2" fill="#fff">TW</text>' +
+      '<rect x="28" y="88" width="72" height="8" rx="4" fill="#fff" fill-opacity=".12"/><rect x="28" y="88" width="50" height="8" rx="4" fill="url(#g)"/>' },
+  { name: '4 · Reset Loop', note: 'A circular "refresh" arrow made of the usage arc. The core idea of the app: limits that refill.',
+    defs: '<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6d5cff"/><stop offset="1" stop-color="#3a2bb8"/></linearGradient><linearGradient id="shine" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".18"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>',
+    svg: () => sq('url(#bg)') + shine + `<path d="${arc(64, 64, 32, 40, 330)}" fill="none" stroke="#fff" stroke-width="11" stroke-linecap="round"/>` +
+      '<path d="M76 20 L96 34 L74 44 Z" fill="#fff" transform="rotate(8 84 32)"/>' +
+      '<text x="64" y="72" text-anchor="middle" font-family="JB" font-weight="800" font-size="20" fill="#fff">5h</text>' },
+  { name: '5 · Token Stack', note: 'Three stacked token coins seen from the side, top one half spent. Says "currency", friendly for App Store.',
+    defs: '<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffcf5c"/><stop offset="1" stop-color="#ff8a3d"/></linearGradient><linearGradient id="shine" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".25"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>',
+    svg: () => sq('url(#bg)') + shine +
+      [88, 70, 52].map((y, i) => `<ellipse cx="64" cy="${y + 12}" rx="34" ry="10" fill="#2a1408"/><rect x="30" y="${y}" width="68" height="12" fill="#2a1408"/><ellipse cx="64" cy="${y}" rx="34" ry="10" fill="${i === 2 ? '#fff3d6' : '#5a2a10'}"/><ellipse cx="64" cy="${y}" rx="24" ry="6" fill="none" stroke="${i === 2 ? '#ff8a3d' : '#2a1408'}" stroke-width="2.5"/>`).join('') },
+  { name: '6 · Pulse Line', note: 'Heartbeat line running through a notch-shaped frame: the app as a live monitor of your AI usage.',
+    defs: '<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0f2a2e"/><stop offset="1" stop-color="#050b0c"/></linearGradient>',
+    svg: () => sq('url(#bg)') + '<path d="M20 70 H44 L52 50 L62 88 L72 40 L80 70 H108" fill="none" stroke="#5EF2FF" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '<path d="M20 70 H44 L52 50 L62 88 L72 40 L80 70 H108" fill="none" stroke="#5EF2FF" stroke-opacity=".35" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" style="filter:blur(4px)"/>' },
+];
+
+const grid = document.getElementById('grid');
+icons.forEach((ic, i) => {
+  const make = s => {
+    const pre = `i${i}s${s}`;
+    return `<svg width="${s}" height="${s}" viewBox="0 0 128 128"><defs>${ic.defs.replace(/id="/g, `id="${pre}`)}<linearGradient id="${pre}shine" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".18"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>${ic.svg().replace(/url\(#/g, `url(#${pre}`)}</svg>`;
+  };
+  const card = document.createElement('div');
+  card.className = 'card';
+  card.innerHTML = `<h2>${ic.name}</h2><p>${ic.note}</p><div class="sizes">${[128, 64, 32].map(make).join('')}</div><div class="dock">${make(44)}</div>`;
+  grid.appendChild(card);
+});
+</script>
+</body>
+</html>

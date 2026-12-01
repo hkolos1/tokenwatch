@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TokenWatch Banner</title>
+<style>
+  @font-face { font-family: JB; src: url("../Fonts/JetBrainsMono-ExtraBold.ttf"); font-weight: 800; }
+  @font-face { font-family: JB; src: url("../Fonts/JetBrainsMono-Medium.ttf"); font-weight: 500; }
+  * { box-sizing: border-box; margin: 0; }
+  body { width: var(--w); height: var(--h); overflow: hidden; font-family: JB, monospace; color: #fff;
+         background: radial-gradient(120% 90% at 50% 0%, #2b1f6e 0%, #120f2a 45%, #07070b 100%); position: relative; }
+  .menubar { position: absolute; inset: 0 0 auto 0; height: 64px; background: rgba(10,10,16,.55); backdrop-filter: blur(20px);
+             display: flex; align-items: center; justify-content: space-between; padding: 0 36px; font: 500 26px JB; color: rgba(255,255,255,.85); }
+  .menubar span { margin-right: 34px; }
+  .panel { position: absolute; top: 0; left: 50%; transform: translateX(-50%); }
+  .copy { position: absolute; left: 0; right: 0; text-align: center; }
+  h1 { font-weight: 800; letter-spacing: .02em; background: linear-gradient(90deg,#5EF2FF,#9B6BFF); -webkit-background-clip: text; color: transparent; }
+  p { color: rgba(255,255,255,.6); font-weight: 500; }
+  .icon { position: absolute; filter: drop-shadow(0 20px 40px rgba(0,0,0,.5)); }
+  .strip { position: absolute; left: 50%; transform: translateX(-50%); }
+</style>
+</head>
+<body>
+<div class="menubar"><div><span>TokenWatch</span><span>File</span><span>Edit</span><span>View</span></div><div>Tue 09:41</div></div>
+<script>
+const mode = new URLSearchParams(location.search).get('mode') || 'banner';
+const set = (w, h) => { document.documentElement.style.setProperty('--w', w + 'px'); document.documentElement.style.setProperty('--h', h + 'px'); };
+const add = html => document.body.insertAdjacentHTML('beforeend', html);
+if (mode === 'banner') {
+  set(2400, 1200);
+  add('<img class="panel" src="../docs/images/panel.png" style="width:1420px">');
+  add('<div class="copy" style="top:850px"><div style="display:flex;align-items:center;justify-content:center;gap:34px"><img src="AppIcon-1024.png" style="width:140px;filter:drop-shadow(0 16px 30px rgba(0,0,0,.5))"><h1 style="font-size:96px">TokenWatch</h1></div><p style="font-size:34px;margin-top:14px">Your Claude limits and spend, living in the MacBook notch.</p></div>');
+} else if (mode === 'social') {
+  set(1280, 640);
+  document.querySelector('.menubar').style.cssText = 'height:34px;font-size:14px;padding:0 20px';
+  add('<img class="panel" src="../docs/images/panel.png" style="width:780px">');
+  add('<div class="copy" style="top:480px"><h1 style="font-size:58px">TokenWatch</h1><p style="font-size:20px;margin-top:10px">Claude limits and spend in the MacBook notch</p></div>');
+} else if (mode === 'collapsed') {
+  set(1600, 150);
+  add('<img class="strip" src="collapsed-win.png" style="top:0;width:1420px">');
+}
+</script>
+</body>
+</html>

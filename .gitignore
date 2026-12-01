@@ -1,0 +1,5 @@
+.DS_Store
+.build/
+*.app
+ROADMAP.md
+design/collapsed-win.png

@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fuel Gauge Icon</title>
+<style>
+  @font-face { font-family: JB; src: url("../Fonts/JetBrainsMono-ExtraBold.ttf"); font-weight: 800; }
+  @font-face { font-family: JB; src: url("../Fonts/JetBrainsMono-Regular.ttf"); font-weight: 400; }
+  :root { --bg: #0b0b0f; --card: #14141b; --ink: #e9e9f1; --muted: #7d7d92; --line: #23232e; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font-family: JB, ui-monospace, monospace; padding: 40px 16px 80px; }
+  main { max-width: 1180px; margin: 0 auto; }
+  h1 { font-size: 14px; letter-spacing: .3em; margin: 0 0 6px; color: #5EF2FF; }
+  p.sub { color: var(--muted); font-size: 13px; margin: 0 0 32px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(520px, 1fr)); gap: 20px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 22px; }
+  .card h2 { font-size: 13px; margin: 0 0 4px; }
+  .card p { font-size: 12px; color: var(--muted); margin: 0 0 18px; line-height: 1.5; }
+  .sizes { display: flex; align-items: flex-end; gap: 18px; flex-wrap: wrap; }
+  .sizes svg { display: block; filter: drop-shadow(0 10px 22px rgba(0,0,0,.5)); }
+  .docks { display: flex; gap: 12px; margin-top: 18px; flex-wrap: wrap; }
+  .dock { padding: 10px 14px; border-radius: 16px; display: inline-flex; gap: 10px; }
+  .dock.dark { background: rgba(255,255,255,.07); }
+  .dock.light { background: #e9e9ef; }
+</style>
+</head>
+<body>
+<main>
+  <h1>FUEL GAUGE · REFINED</h1>
+  <p class="sub">Four finishes of the same mark: tapered needle, tick bezel, smooth green → amber → red sweep. 256 / 128 / 64 / 32 px and in a Dock on dark and light.</p>
+  <div class="grid" id="grid"></div>
+</main>
+<script>
+const C = { x: 64, y: 72 };
+const pt = (r, deg) => [C.x + r * Math.sin(deg * Math.PI / 180), C.y - r * Math.cos(deg * Math.PI / 180)];
+const arc = (r, a, b) => { const [x1, y1] = pt(r, a), [x2, y2] = pt(r, b); return `M${x1.toFixed(2)} ${y1.toFixed(2)} A${r} ${r} 0 ${b - a > 180 ? 1 : 0} 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`; };
+const ticks = (col, op) => Array.from({ length: 13 }, (_, i) => {
+  const a = -120 + i * 20, major = i % 3 === 0;
+  const [x1, y1] = pt(43, a), [x2, y2] = pt(major ? 36.5 : 39.5, a);
+  return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${col}" stroke-opacity="${major ? op : op * .55}" stroke-width="${major ? 2.4 : 1.6}" stroke-linecap="round"/>`;
+}).join('');
+const needle = (fill, angle) => `<g transform="rotate(${angle} ${C.x} ${C.y})" filter="url(#ns)"><path d="M${C.x - 3.2} ${C.y + 6} L${C.x - 1} ${C.y - 34} Q${C.x} ${C.y - 36.5} ${C.x + 1} ${C.y - 34} L${C.x + 3.2} ${C.y + 6} Z" fill="${fill}"/></g>`;
+const hub = (outer, inner) => `<circle cx="${C.x}" cy="${C.y}" r="8" fill="${outer}"/><circle cx="${C.x}" cy="${C.y}" r="3.2" fill="${inner}"/>`;
+const notch = '<path d="M46 6 H82 V11 Q82 19 74 19 H54 Q46 19 46 11 Z" fill="#000"/>';
+const sweep = `<path d="${arc(29.5, -120, 120)}" fill="none" stroke="url(#sw)" stroke-width="10" stroke-linecap="round"/>`;
+const base = id => `<linearGradient id="sw" x1="0" x2="1"><stop offset="0" stop-color="#22c98a"/><stop offset=".55" stop-color="#ffb13d"/><stop offset="1" stop-color="#ff3b5c"/></linearGradient>
+  <filter id="ns" x="-50%" y="-50%" width="200%" height="200%"><feDropShadow dx="0" dy="1.5" stdDeviation="1.6" flood-opacity=".35"/></filter>
+  <filter id="gl" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="3"/></filter>`;
+
+const light = (withNotch) => ({
+  defs: base() + `<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#d7d7e2"/></linearGradient>
+    <radialGradient id="face" cx=".5" cy=".35" r=".7"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e6e6ee"/></radialGradient>`,
+  svg: `<rect x="6" y="6" width="116" height="116" rx="27" fill="url(#bg)"/><rect x="6.5" y="6.5" width="115" height="115" rx="26.5" fill="none" stroke="#000" stroke-opacity=".08"/>` +
+    (withNotch ? notch : '') +
+    `<circle cx="${C.x}" cy="${C.y}" r="47" fill="url(#face)" stroke="#c4c4d2" stroke-width="1.2"/>` +
+    ticks('#1a1a22', .55) + sweep + needle('#1a1a22', 72) + hub('#1a1a22', '#ff3b5c') +
+    `<text x="64" y="108" text-anchor="middle" font-family="JB" font-weight="800" font-size="8.5" letter-spacing="2.2" fill="#1a1a22" fill-opacity=".45">TOKENS</text>`,
+});
+const dark = (withNotch) => ({
+  defs: base() + `<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2c2c37"/><stop offset="1" stop-color="#0b0b0f"/></linearGradient>
+    <radialGradient id="face" cx=".5" cy=".3" r=".75"><stop offset="0" stop-color="#22222b"/><stop offset="1" stop-color="#0e0e13"/></radialGradient>`,
+  svg: `<rect x="6" y="6" width="116" height="116" rx="27" fill="url(#bg)"/><rect x="6.5" y="6.5" width="115" height="115" rx="26.5" fill="none" stroke="#fff" stroke-opacity=".10"/>` +
+    (withNotch ? notch : '') +
+    `<circle cx="${C.x}" cy="${C.y}" r="47" fill="url(#face)" stroke="#ffffff" stroke-opacity=".08" stroke-width="1.2"/>` +
+    ticks('#ffffff', .6) +
+    `<path d="${arc(29.5, -120, 120)}" fill="none" stroke="url(#sw)" stroke-width="10" stroke-linecap="round" filter="url(#gl)" opacity=".7"/>` + sweep +
+    needle('#ffffff', 72) + hub('#ffffff', '#ff3b5c') +
+    `<text x="64" y="108" text-anchor="middle" font-family="JB" font-weight="800" font-size="8.5" letter-spacing="2.2" fill="#fff" fill-opacity=".45">TOKENS</text>`,
+});
+
+const variants = [
+  { name: 'A · Light', note: 'Closest to the one you picked: white enamel face, dark needle, red hub cap.', ...light(false) },
+  { name: 'B · Light + Notch', note: 'Same face with a MacBook notch cut into the top edge, ties the icon to where the app lives.', ...light(true) },
+  { name: 'C · Dark', note: 'Graphite face, white needle, glowing sweep. Matches the dark notch panel.', ...dark(false) },
+  { name: 'D · Dark + Notch', note: 'Dark face plus the notch. Most "on brand" with the app UI.', ...dark(true) },
+];
+
+if (location.search.includes('export')) {
+  const v = variants[3], fix = str => str.replace(/id="/g, 'id="x').replace(/url\(#/g, 'url(#x');
+  document.body.style.cssText = 'margin:0;padding:0;background:transparent';
+  document.body.innerHTML = `<svg width="1024" height="1024" viewBox="-8 -8 144 144" style="display:block;filter:drop-shadow(0 10px 14px rgba(0,0,0,.35))"><defs>${fix(v.defs)}</defs>${fix(v.svg)}</svg>`;
+  throw 0;
+}
+const grid = document.getElementById('grid');
+variants.forEach((v, i) => {
+  const make = s => {
+    const pre = `v${i}s${s}`;
+    const fix = str => str.replace(/id="/g, `id="${pre}`).replace(/url\(#/g, `url(#${pre}`);
+    return `<svg width="${s}" height="${s}" viewBox="0 0 128 128"><defs>${fix(v.defs)}</defs>${fix(v.svg)}</svg>`;
+  };
+  const card = document.createElement('div');
+  card.className = 'card';
+  card.innerHTML = `<h2>${v.name}</h2><p>${v.note}</p><div class="sizes">${[256, 128, 64, 32].map(make).join('')}</div>
+    <div class="docks"><div class="dock dark">${make(48)}</div><div class="dock light">${make(48)}</div></div>`;
+  grid.appendChild(card);
+});
+</script>
+</body>
+</html>
