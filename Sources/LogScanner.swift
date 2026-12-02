@@ -43,7 +43,8 @@ actor LogScanner {
             }
             let key = "\(msg["id"] as? String ?? UUID().uuidString)|\(j["requestId"] as? String ?? "")"
             out[key] = Entry(ts: ts, project: project(j["cwd"] as? String), model: model, cost: cost,
-                             tokens: inp + out_ + read + w5 + w1, stop: msg["stop_reason"] as? String)
+                             tokens: inp + out_ + read + w5 + w1, stop: msg["stop_reason"] as? String,
+                             session: j["sessionId"] as? String)
         }
         return out
     }
@@ -148,6 +149,17 @@ actor LogScanner {
         u.models = mod.map { Row(id: $0.key.replacingOccurrences(of: "claude-", with: ""), value: $0.value) }.sorted { $0.value > $1.value }
         u.weekProjects = wproj.map { Row(id: $0.key, value: $0.value) }.sorted { $0.value > $1.value }
         u.weekModels = wmod.map { Row(id: $0.key.replacingOccurrences(of: "claude-", with: ""), value: $0.value) }.sorted { $0.value > $1.value }
+        // standup: the last working day, so Monday reports Friday
+        if let day = byDay.filter({ $0.key < today && $0.value > 0 }).keys.max() {
+            let next = cal.date(byAdding: .day, value: 1, to: day)!
+            let es = all.values.filter { $0.ts >= day && $0.ts < next }
+            var p: [String: Double] = [:]
+            for e in es { p[e.project, default: 0] += e.cost }
+            u.lastDay = day
+            u.lastDayCost = es.reduce(0) { $0 + $1.cost }
+            u.lastDaySessions = Set(es.compactMap(\.session)).count
+            u.lastDayProjects = p.map { Row(id: $0.key, value: $0.value) }.sorted { $0.value > $1.value }
+        }
 
         return u
     }

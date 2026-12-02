@@ -45,6 +45,7 @@ struct SettingsWindowView: View {
     @AppStorage("alerts") private var alerts = true
     @AppStorage("hideInShares") private var hideInShares = true
     @AppStorage("activity") private var activity = true
+    @AppStorage("standup") private var standup = true
     @AppStorage("hotkey") private var hotkey = true
     @AppStorage("respectFocus") private var respectFocus = true
     @State private var focusDenied = false
@@ -86,6 +87,10 @@ struct SettingsWindowView: View {
                         row(L("Activity timeline"), L("Today by hour and a 30-day heatmap")) {
                             Toggle("", isOn: $activity).toggleStyle(NeonToggle()).labelsHidden()
                                 .onChange(of: activity) { _, _ in appDelegate?.popover = nil } // popover is sized at creation
+                        }
+                        Divider().opacity(0.4)
+                        row(L("Standup line"), L("Panel button that copies yesterday's summary")) {
+                            Toggle("", isOn: $standup).toggleStyle(NeonToggle()).labelsHidden()
                         }
                     }
                     section(L("MONEY")) {

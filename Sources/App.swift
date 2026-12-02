@@ -392,6 +392,7 @@ struct TokenWatchApp: App {
             print("[\(a.name)] \(a.plan)  \(a.dir?.path ?? (a.id == "all" ? "" : "no config dir found"))  \(a.id)")
             print("  today \(money(u.today))  7d \(money(u.week))  30d \(money(u.month))")
             u.projects.prefix(3).forEach { print("  proj30 \($0.id) \(money($0.value))") }
+            if let line = standupLine(u, weekly: nil) { print("  standup \(line)") }
         }
         if let sc = NSScreen.screens.first, let c = wallpaperGlow(sc), let n = NSColor(c).usingColorSpace(.sRGB) {
             print(String(format: "glow #%02X%02X%02X", Int(n.redComponent * 255), Int(n.greenComponent * 255), Int(n.blueComponent * 255)))

@@ -86,6 +86,32 @@ struct RecapCard: View {
     }
 }
 
+/// One line for a standup in Slack or Teams, about the last day with any Claude Code spend.
+func standupLine(_ u: Usage, weekly: Limit?) -> String? {
+    guard let day = u.lastDay else { return nil }
+    let cal = Calendar.current
+    let when: String
+    if cal.isDateInYesterday(day) {
+        when = L("Yesterday")
+    } else {
+        let f = DateFormatter()
+        f.locale = uiLocale
+        f.dateFormat = "EEEE"
+        when = f.string(from: day).capitalized
+    }
+    let top = u.lastDayProjects.prefix(2).map(\.id).joined(separator: ", ") + (u.lastDayProjects.count > 2 ? " (+\(u.lastDayProjects.count - 2))" : "")
+    var s = L("%@ with Claude Code: %@ on %@, %@ API value", when, sessions(u.lastDaySessions), top, money(u.lastDayCost))
+    if let w = weekly { s += L(", weekly limit at %d%%", Int(w.effective.rounded())) }
+    return s + "."
+}
+
+/// "1 session" / "3 sessions"; Bosnian has three forms (1 sesija, 2–4 sesije, 5+ sesija, but 11–14 sesija).
+func sessions(_ n: Int) -> String {
+    guard lang == "bs" else { return "\(n) session\(n == 1 ? "" : "s")" }
+    let d = n % 10, h = n % 100
+    return "\(n) " + (d == 1 && h != 11 ? "sesija" : (2...4).contains(d) && !(12...14).contains(h) ? "sesije" : "sesija")
+}
+
 @MainActor
 func exportRecap(_ u: Usage, label: String) {
     let r = ImageRenderer(content: RecapCard(u: u, label: label))

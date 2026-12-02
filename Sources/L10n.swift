@@ -29,7 +29,11 @@ let bs: [String: String] = [
     "API VALUE · TODAY": "API IZNOS · DANAS", "SCANNING LOGS": "ČITAM LOGOVE", "LAST 14 DAYS": "ZADNJIH 14 DANA",
     "PROJECTS · 30D": "PROJEKTI · 30D", "MODELS · 30D": "MODELI · 30D", "all": "svi",
     "Export CSV": "Izvoz u CSV", "30 days by day, account, project and model": "30 dana po danu, nalogu, projektu i modelu",
-    "Export": "Izvezi", "Quiet during Focus": "Tiho tokom Focusa",
+    "Export": "Izvezi", "Standup line": "Standup linija",
+    "Panel button that copies yesterday's summary": "Dugme u panelu kopira jučerašnji rezime",
+    "Copy standup line": "Kopiraj standup liniju", "Yesterday": "Juče",
+    "%@ with Claude Code: %@ on %@, %@ API value": "%@ sa Claude Codeom: %@ na %@, %@ API vrijednosti",
+    ", weekly limit at %d%%": ", sedmični limit %d%%", "Quiet during Focus": "Tiho tokom Focusa",
     "No notch strips while Focus or Do Not Disturb is on": "Bez traka iz notcha dok je Focus ili Ne uznemiravaj uključen",
     "Allow Focus status in System Settings ↗": "Dozvoli Focus status u System Settings ↗",
     // onboarding

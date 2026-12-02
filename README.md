@@ -30,6 +30,7 @@ A macOS notch app that shows your live Claude plan limits, predicts when you wil
 - **API value.** Prices every Claude Code request in your local logs at list API rates: today, 7 days, 30 days, a 14-day chart, by project and by model, plus the live session ticking up as you work.
 - **Your currency.** USD, EUR, BAM, RSD, MKD, ALL and the rest of Europe, at the day's ECB reference rate.
 - **When you work.** Today's spend by hour next to a 30-day weekday × hour heatmap. Off in Settings if you want the compact panel.
+- **Standup line.** One click copies "Yesterday with Claude Code: 3 sessions on api-gateway, mobile-app (+1), $12.40 API value, weekly limit at 41%." (Monday reports Friday.) Can be switched off.
 - **Weekly recap and CSV.** One click saves a shareable PNG card of your week, another exports 30 days as CSV (day × account × project × model).
 
 **Around it**

@@ -22,6 +22,13 @@ out=$(TW_DIR=$D $BIN --dump 2>/dev/null)
 echo "$out" | grep -q "7d \$4.00" || { echo "FAIL cost: $out"; exit 1; } # 7d, not today: fixture may straddle midnight
 echo "$out" | grep -q "live demo-proj \$4.00 .* active true done true turn \$3.00 [56][0-9]s" || { echo "FAIL live: $(echo $out | grep live)"; exit 1; }
 
+# standup covers the last day before today; a second session 2 days ago
+{ line 172800 9 end_turn 50000; } > $D/projects/p/s0.jsonl
+sed -i '' 's/"cwd"/"sessionId":"s0","cwd"/' $D/projects/p/s0.jsonl
+out=$(TW_DIR=$D $BIN --dump 2>/dev/null)
+echo "$out" | grep -q "standup .* with Claude Code: 1 session on demo-proj, \$0.50 API value." || { echo "FAIL standup: $(echo "$out" | grep standup)"; exit 1; }
+rm $D/projects/p/s0.jsonl
+
 csv=$(TW_DIR=$D $BIN --csv)
 [ "$(echo "$csv" | head -1)" = "date,account,project,model,requests,tokens,cost_usd" ] || { echo "FAIL csv header: $csv"; exit 1; }
 [ "$(echo "$csv" | awk -F, '$3=="demo-proj" {r+=$5; t+=$6; c+=$7} END {printf "%d %d %.4f", r, t, c}')" = "3 400000 4.0000" ] || { echo "FAIL csv rows: $csv"; exit 1; }

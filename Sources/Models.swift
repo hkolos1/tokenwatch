@@ -47,6 +47,10 @@ struct Usage {
     var weekModels: [Row] = []
     var hours = [Double](repeating: 0, count: 24)                                      // today, by hour
     var heat = [[Double]](repeating: [Double](repeating: 0, count: 24), count: 7)       // 30 days, Monday-first × hour
+    var lastDay: Date?           // most recent day before today with any spend, for the standup line
+    var lastDayCost = 0.0
+    var lastDaySessions = 0
+    var lastDayProjects: [Row] = []
 }
 
 /// The Claude Code session written to most recently (subagents included).
@@ -86,4 +90,5 @@ struct Entry {
     let cost: Double
     let tokens: Double
     var stop: String? = nil // "end_turn" on the reply that finishes a turn, "tool_use" mid-turn
+    var session: String? = nil
 }

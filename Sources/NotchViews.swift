@@ -224,6 +224,8 @@ struct ExpandedView: View {
     @State private var tab: String? // account id or "all"; nil = riskiest account
     @AppStorage("language") private var language = "system"
     @AppStorage("activity") private var activity = true
+    @AppStorage("standup") private var standup = true
+    @State private var copiedStandup = false
 
     var body: some View {
         let sel = tab ?? store.worst?.id ?? "all"
@@ -248,6 +250,14 @@ struct ExpandedView: View {
                 HStack(spacing: 4) {
                     HeaderButton(icon: "arrow.clockwise", help: "Refresh now", spinning: store.scanning) {
                         Task { await store.refreshLimits(force: true); await store.refreshUsage() }
+                    }
+                    if standup, let line = standupLine(u, weekly: claude?.limits.first { $0.name == "Weekly" }) {
+                        HeaderButton(icon: copiedStandup ? "checkmark" : "text.bubble", help: "Copy standup line") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(line, forType: .string)
+                            copiedStandup = true
+                            Task { try? await Task.sleep(for: .seconds(1.5)); copiedStandup = false }
+                        }
                     }
                     HeaderButton(icon: "square.and.arrow.up", help: "Save weekly recap PNG to Downloads") {
                         exportRecap(u, label: sel == "all" ? "all accounts" : store.accounts.count > 1 ? store.accounts.first { $0.id == sel }?.name ?? "" : "")

@@ -94,6 +94,10 @@ final class Store: ObservableObject {
         let hourNow = cal.component(.hour, from: now)
         u.hours = shape.enumerated().map { $0.offset <= hourNow ? $0.element : 0 }
         u.heat = (0..<7).map { d in shape.map { $0 * (d < 5 ? 1 : 0.25) * (0.8 + 0.1 * Double(d % 3)) } }
+        u.lastDay = cal.date(byAdding: .day, value: -1, to: today)
+        u.lastDayCost = 12.40
+        u.lastDaySessions = 3
+        u.lastDayProjects = [("api-gateway", 7.10), ("mobile-app", 3.90), ("docs-site", 1.40)].map { Row(id: $0.0, value: $0.1) }
         usages = ["demo-main": u, "all": u]
         u.today = 6.10; u.week = 48.90; u.month = 171.30
         u.projects = [("billing-core", 98.20), ("merchant-portal", 73.10)].map { Row(id: $0.0, value: $0.1) }
