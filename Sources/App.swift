@@ -211,14 +211,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let hc = NSHostingController(rootView: view)
         hc.sizingOptions = [.preferredContentSize] // window follows content (e.g. the menu bar hint row)
         w.contentViewController = hc
-        w.center()
+        w.setContentSize(hc.view.fittingSize) // real size before centring; it was still 0×0 and grew from that corner
         return w
+    }
+
+    /// Dead centre of the screen under the mouse (NSWindow.center() sits a third from the top instead).
+    func present(_ w: NSWindow?) {
+        guard let w else { return }
+        if !w.isVisible {
+            let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
+            if let v = screen?.visibleFrame {
+                w.setFrameOrigin(NSPoint(x: (v.midX - w.frame.width / 2).rounded(), y: (v.midY - w.frame.height / 2).rounded()))
+            }
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        w.makeKeyAndOrderFront(nil)
     }
 
     func showSettings() {
         if settingsWindow == nil { settingsWindow = glassWindow("TokenWatch Settings", SettingsWindowView(store: store)) }
-        NSApp.activate(ignoringOtherApps: true)
-        settingsWindow?.makeKeyAndOrderFront(nil)
+        present(settingsWindow)
     }
 
     /// Gear in the island / popover: fold the panel away and bring up the real settings window.
@@ -234,8 +246,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func showOnboarding() {
         settingsWindow?.close()
         if onboardingWindow == nil { onboardingWindow = glassWindow("Welcome to TokenWatch", OnboardingView(store: store)) }
-        NSApp.activate(ignoringOtherApps: true)
-        onboardingWindow?.makeKeyAndOrderFront(nil)
+        present(onboardingWindow)
     }
 
     func finishOnboarding() {
