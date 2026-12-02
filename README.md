@@ -112,7 +112,7 @@ flowchart TD
 
 | | |
 |---|---|
-| **Language** | Swift 6 (Swift 5 language mode), single source file |
+| **Language** | Swift 6 (Swift 5 language mode) |
 | **UI** | SwiftUI hosted in a borderless, non-activating `NSPanel` above the menu bar, Liquid Glass (`glassEffect`) on macOS 26+, material below |
 | **Charts** | Swift Charts |
 | **Animation** | Custom animatable `Shape` for the island, `TimelineView` for spinners and pulse |
@@ -182,7 +182,19 @@ claude-work   # then /login with the second account
 ```
 
 ```
-Sources/TokenWatch.swift   Models, accounts, log scanner, limits, currency, alerts, intents, notch window and views
+Sources/
+  App.swift                App delegate, notch panel, menu bar mode, hot key, CLI flags (--dump, --csv, --hook)
+  Store.swift              State, polling schedule, live session, peeks, resets
+  Claude.swift             Account discovery (keychain + config dirs), usage endpoint
+  LogScanner.swift         Incremental JSONL reader, pricing, aggregation, CSV
+  Currency.swift           ECB rates, money formatting, list prices
+  Integrations.swift       Alerts, Claude Code hook, Siri / Shortcuts intent
+  L10n.swift               English / Bosnian strings
+  Models.swift, Helpers.swift
+  Look.swift               Palette, island shape, rings, spinners
+  NotchViews.swift         Island, expanded panel, activity row, header buttons
+  Settings.swift           Settings window, tour, currency picker, toggles, buttons
+  Recap.swift              Weekly recap card
 Fonts/                     JetBrains Mono (OFL)
 design/                    App icon source (fuel-gauge.html), banner and icon explorations
 docs/images/               README images
