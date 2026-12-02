@@ -64,6 +64,8 @@ struct Live: Equatable {
     let turnStart: Date // first reply of the current turn
     let turnCost: Double
     let last: Date      // newest write, used to clear "Claude needs you" once work resumes
+    var expired = false // idle longer than the prompt cache lives (5 min, or 1 h for 1-hour cache writes)
+    var recache = 0.0   // USD the next reply spends re-writing the whole context into the cache
 }
 
 /// One-line island strip that drops out of the notch for a few seconds.
@@ -91,4 +93,6 @@ struct Entry {
     let tokens: Double
     var stop: String? = nil // "end_turn" on the reply that finishes a turn, "tool_use" mid-turn
     var session: String? = nil
+    var context = 0.0     // input + cache read + cache write tokens: the prompt size of this request
+    var cache1h = false   // wrote to the 1-hour cache
 }

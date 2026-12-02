@@ -38,7 +38,8 @@ A macOS notch app that shows your live Claude plan limits, predicts when you wil
 - **Limit alerts** at 80% and 95% of each window, once per window.
 - **⌥⌘T from anywhere** opens the panel and keeps it open.
 - **Quiet during Focus.** No notch strips while a Focus or Do Not Disturb is on. "Claude needs you" also taps the trackpad when your finger is on it.
-- **Polite polling.** Every 30 s near a limit, 60 s otherwise, and it backs off on HTTP 429 instead of hammering the endpoint.
+- **Polite polling.** Every 30 s near a limit, 60 s otherwise, and it backs off on HTTP 429 instead of hammering the endpoint. In Low Power Mode everything polls 3× less often and the island stops breathing.
+- **Idle-session heads-up.** When a session sits idle past the prompt cache lifetime, the live badge shows what the next reply will cost to re-cache the context (and one strip drops from the notch if it's €0.50 or more), so you can `/compact` or start fresh instead.
 - **First-run tour** shows the accounts it found and the few permissions worth granting.
 - **Siri, Shortcuts and Spotlight.** "How much Claude is left in TokenWatch" answers with your session and weekly limits.
 - **Hidden from screen sharing.** You see the island; Teams, Zoom, recordings and screenshots don't.

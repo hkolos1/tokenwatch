@@ -24,7 +24,8 @@ struct NotchView: View {
                                 bodyW: e ? bodySize.width : peek != nil ? max(model.neckW, 470) : model.neckW,
                                 bodyH: e ? bodyHeight : peek != nil ? 40 : 11, radius: e ? 30 : peek != nil ? 20 : 11)
         ZStack(alignment: .top) {
-            TimelineView(.animation(paused: e || (alarm < 70 && !working && !needsYou))) { t in
+            // Low Power Mode: no breathing, only the alarm pulse
+            TimelineView(.animation(paused: e || (alarm < 70 && (!working || store.slow > 1) && !needsYou))) { t in
                 let now = t.date.timeIntervalSinceReferenceDate
                 let pulse = 0.5 + 0.5 * sin(now * 2.2), breath = 0.5 + 0.5 * sin(now * 1.3)
                 // alarm pulse beats the calmer breathing while an agent works
@@ -212,6 +213,10 @@ struct LiveBadge: View {
                 .foregroundStyle(LinearGradient(colors: neon, startPoint: .leading, endPoint: .trailing))
                 .contentTransition(.numericText(value: live.cost))
             Text(dur(Date().addingTimeInterval(-live.started.timeIntervalSinceNow))).foregroundStyle(Color.primary.opacity(0.45))
+            if live.expired && live.recache >= 0.05 {
+                Text(L("cache expired · next ≈ %@", money(live.recache))).foregroundStyle(palette(70)[0])
+                    .help(L("Idle past the prompt cache lifetime: the next reply re-writes the whole context. /compact or a new session is cheaper for a long one."))
+            }
         }
         .font(jb(10.5))
         .fixedSize()

@@ -66,9 +66,9 @@ final class Store: ObservableObject {
         // incremental reads make frequent passes cheap (~200 files: a few ms when nothing changed)
         Task {
             await backfill()
-            while true { await refreshUsage(); try? await Task.sleep(for: .seconds(60)) }
+            while true { await refreshUsage(); try? await Task.sleep(for: .seconds(60 * slow)) }
         }
-        Task { while true { await refreshLive(); try? await Task.sleep(for: .seconds(3)) } }
+        Task { while true { await refreshLive(); try? await Task.sleep(for: .seconds(3 * slow)) } }
     }
 
     /// Fake but plausible data for screenshots (`--demo`).
@@ -153,7 +153,7 @@ final class Store: ObservableObject {
                 p.note = L("Rate limited, retrying in %@", dur(Date().addingTimeInterval(b)))
             } else {
                 backoff[a.id] = nil
-                nextFetch[a.id] = Date().addingTimeInterval(risk(a.id) >= 80 || p.limits.map(sev).max() ?? 0 >= 80 ? 30 : 60)
+                nextFetch[a.id] = Date().addingTimeInterval((risk(a.id) >= 80 || p.limits.map(sev).max() ?? 0 >= 80 ? 30 : 60) * slow)
             }
             if p.limits.isEmpty, let old = providers[a.id], !old.limits.isEmpty {
                 p.limits = old.limits
@@ -241,8 +241,18 @@ final class Store: ObservableObject {
         show(Peek(icon: "hand.raised.fill", text: L("Claude needs you · %@", project), tint: palette(70)), seconds: 5)
     }
 
+    /// Low Power Mode stretches every poll 3×; read on each pass, so toggling it applies right away.
+    var slow: Double { ProcessInfo.processInfo.isLowPowerModeEnabled ? 3 : 1 }
+    private var warnedIdle: String?
+
     func refreshLive() async {
         let l = await scanner.live(accounts)
+        // one heads-up per idle stretch when coming back would re-cache a big context
+        if let l, l.expired, l.recache >= 0.5, warnedIdle != l.session {
+            warnedIdle = l.session
+            show(Peek(icon: "hourglass", text: L("Cache expired · %@ · next reply ≈ %@", l.project, money(l.recache)), tint: palette(70)), seconds: 5)
+        }
+        if l?.active == true { warnedIdle = nil }
         // turn just finished in the same session; skip quick back-and-forth under 20 s
         if let l, let old = live, l.session == old.session, l.done, !old.done, l.last.timeIntervalSince(l.turnStart) >= 20 {
             show(Peek(icon: "checkmark.circle.fill", text: L("Done · %@ · %@ · %@", l.project, money(l.turnCost), dur(Date().addingTimeInterval(l.last.timeIntervalSince(l.turnStart)))), tint: neon))

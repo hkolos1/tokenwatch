@@ -35,6 +35,13 @@ for d in 1 2 3 5; do line $(( d * 86400 )) s$d end_turn 1000; done > $D2/project
 TW_DIR=$D2 $BIN --dump 2>/dev/null | grep -q "streak current 3 longest 3" || { echo "FAIL streak: $(TW_DIR=$D2 $BIN --dump 2>/dev/null | grep streak)"; rm -rf $D2; exit 1; }
 rm -rf $D2
 
+# idle session: last reply 10 min ago with a 200k cached prompt on sonnet-5-5 ($2/MTok in) → 200k × 2 × 1.25 = $0.50
+D3=$(mktemp -d); mkdir -p $D3/projects/p
+echo "{\"type\":\"assistant\",\"timestamp\":\"$(ts 600)\",\"cwd\":\"/x/idle\",\"requestId\":\"r1\",\"message\":{\"id\":\"m1\",\"model\":\"claude-sonnet-5-5\",\"stop_reason\":\"end_turn\",\"usage\":{\"input_tokens\":0,\"cache_read_input_tokens\":200000,\"output_tokens\":10}}}" > $D3/projects/p/s.jsonl
+touch -t $(date -r $(( now - 600 )) +%Y%m%d%H%M.%S) $D3/projects/p/s.jsonl
+TW_DIR=$D3 $BIN --dump 2>/dev/null | grep -q "expired true recache \$0.50" || { echo "FAIL idle: $(TW_DIR=$D3 $BIN --dump 2>/dev/null | grep live)"; rm -rf $D3; exit 1; }
+rm -rf $D3
+
 csv=$(TW_DIR=$D $BIN --csv)
 [ "$(echo "$csv" | head -1)" = "date,account,project,model,requests,tokens,cost_usd" ] || { echo "FAIL csv header: $csv"; exit 1; }
 [ "$(echo "$csv" | awk -F, '$3=="demo-proj" {r+=$5; t+=$6; c+=$7} END {printf "%d %d %.4f", r, t, c}')" = "3 400000 4.0000" ] || { echo "FAIL csv rows: $csv"; exit 1; }

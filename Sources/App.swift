@@ -392,7 +392,7 @@ struct TokenWatchApp: App {
         let t1 = Date(), _ = await scanner.scan(accounts)
         print("rescan (incremental) \(Int(-t1.timeIntervalSinceNow * 1000)) ms")
         if let l = await scanner.live(accounts) {
-            print("live \(l.project) \(money(l.cost)) since \(clock(l.started)) active \(l.active) done \(l.done) turn \(money(l.turnCost)) \(Int(l.last.timeIntervalSince(l.turnStart)))s")
+            print("live \(l.project) \(money(l.cost)) since \(clock(l.started)) active \(l.active) done \(l.done) turn \(money(l.turnCost)) \(Int(l.last.timeIntervalSince(l.turnStart)))s expired \(l.expired) recache \(money(l.recache))")
         }
         print("scan \(String(format: "%.1f", -t0.timeIntervalSinceNow))s  \(accounts.count) account(s)")
         let days = await scanner.dayStats(accounts, since: nil) // from the logs only; --dump never touches history.json

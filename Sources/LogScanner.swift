@@ -44,7 +44,7 @@ actor LogScanner {
             let key = "\(msg["id"] as? String ?? UUID().uuidString)|\(j["requestId"] as? String ?? "")"
             out[key] = Entry(ts: ts, project: project(j["cwd"] as? String), model: model, cost: cost,
                              tokens: inp + out_ + read + w5 + w1, stop: msg["stop_reason"] as? String,
-                             session: j["sessionId"] as? String)
+                             session: j["sessionId"] as? String, context: inp + read + w5 + w1, cache1h: w1 > 0)
         }
         return out
     }
@@ -76,7 +76,7 @@ actor LogScanner {
             return String(p.dropLast(6)) // ".jsonl"
         }
         let files = accounts.compactMap(\.dir).flatMap { jsonlFiles($0.appendingPathComponent("projects")) }
-        guard let newest = files.max(by: { $0.mtime < $1.mtime }), -newest.mtime.timeIntervalSinceNow < 120 else { return nil }
+        guard let newest = files.max(by: { $0.mtime < $1.mtime }), -newest.mtime.timeIntervalSinceNow < 3 * 3600 else { return nil }
         let k = key(newest.url)
         let mine = files.filter { key($0.url) == k }
         let e = mine.flatMap { entries($0).values }
@@ -87,9 +87,14 @@ actor LogScanner {
         let done = thread.last?.stop == "end_turn"
         let prevEnd = thread.dropLast().last { $0.stop == "end_turn" }?.ts ?? .distantPast
         let turnStart = thread.first { $0.ts > prevEnd }?.ts ?? start
+        // after the cache expires, the next reply writes the whole prompt again at the write price
+        let lastReq = thread.last, ttl: TimeInterval = lastReq?.cache1h == true ? 3600 : 300
+        let price = lastReq.flatMap { r in prices.first { r.model.contains($0.0) } }
+        let rate = (price?.1 ?? 0) * (lastReq?.cache1h == true ? 2 : 1.25)
         return Live(session: k, project: first?.project ?? "?", cost: e.reduce(0) { $0 + $1.cost }, started: start,
                     active: -newest.mtime.timeIntervalSinceNow < 20, done: done, turnStart: turnStart,
-                    turnCost: e.filter { $0.ts >= turnStart }.reduce(0) { $0 + $1.cost }, last: newest.mtime)
+                    turnCost: e.filter { $0.ts >= turnStart }.reduce(0) { $0 + $1.cost }, last: newest.mtime,
+                    expired: -newest.mtime.timeIntervalSinceNow > ttl, recache: (lastReq?.context ?? 0) * rate / 1e6)
     }
 
     /// Last 30 days as CSV, one row per day × account × project × model. Costs in USD, plus the display
