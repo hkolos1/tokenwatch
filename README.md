@@ -35,6 +35,7 @@ A macOS notch app that shows your live Claude plan limits, predicts when you wil
 **Around it**
 - **Limit alerts** at 80% and 95% of each window, once per window.
 - **⌥⌘T from anywhere** opens the panel and keeps it open.
+- **Quiet during Focus.** No notch strips while a Focus or Do Not Disturb is on. "Claude needs you" also taps the trackpad when your finger is on it.
 - **Polite polling.** Every 30 s near a limit, 60 s otherwise, and it backs off on HTTP 429 instead of hammering the endpoint.
 - **First-run tour** shows the accounts it found and the few permissions worth granting.
 - **Siri, Shortcuts and Spotlight.** "How much Claude is left in TokenWatch" answers with your session and weekly limits.

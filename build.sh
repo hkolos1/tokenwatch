@@ -26,6 +26,7 @@ cat > $APP/Contents/Info.plist <<PLIST
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>ATSApplicationFontsPath</key><string>Fonts</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>NSFocusStatusUsageDescription</key><string>TokenWatch stays quiet in the notch while a Focus is on.</string>
 <key>CFBundleURLTypes</key><array><dict>
   <key>CFBundleURLName</key><string>local.tokenwatch</string>
   <key>CFBundleURLSchemes</key><array><string>tokenwatch</string></array>

@@ -1,6 +1,7 @@
 import AppIntents
 import Carbon.HIToolbox
 import Charts
+import Intents
 import CryptoKit
 import ImageIO
 import ServiceManagement
@@ -163,7 +164,9 @@ let bs: [String: String] = [
     "API VALUE · TODAY": "API IZNOS · DANAS", "SCANNING LOGS": "ČITAM LOGOVE", "LAST 14 DAYS": "ZADNJIH 14 DANA",
     "PROJECTS · 30D": "PROJEKTI · 30D", "MODELS · 30D": "MODELI · 30D", "all": "svi",
     "Export CSV": "Izvoz u CSV", "30 days by day, account, project and model": "30 dana po danu, nalogu, projektu i modelu",
-    "Export": "Izvezi",
+    "Export": "Izvezi", "Quiet during Focus": "Tiho tokom Focusa",
+    "No notch strips while Focus or Do Not Disturb is on": "Bez traka iz notcha dok je Focus ili Ne uznemiravaj uključen",
+    "Allow Focus status in System Settings ↗": "Dozvoli Focus status u System Settings ↗",
     // onboarding
     "Step %d of 3": "Korak %d od 3", "Back": "Nazad", "Next": "Dalje", "Start": "Kreni", "Welcome tour": "Uvod",
     "Your Claude limits, in the notch.": "Tvoji Claude limiti, u notchu.",
@@ -666,6 +669,16 @@ func setHook(_ a: Account, _ on: Bool) -> String? {
     return nil
 }
 
+/// Trackpad tap pattern. macOS only plays haptics while a finger rests on a Force Touch trackpad.
+@MainActor
+func tap(times: Int) {
+    for i in 0..<times {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14 * Double(i)) {
+            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+        }
+    }
+}
+
 // MARK: - Shortcuts / Siri / Spotlight
 
 /// Plain-sentence summary for Siri and Shortcuts. Uses the running app's numbers when fresh, else fetches.
@@ -857,7 +870,16 @@ final class Store: ObservableObject {
     @Published var attention: (project: String, since: Date)?
     private var lastEffective: [String: Double] = [:]
 
+    /// A Focus (or Do Not Disturb) is on and the user wants TokenWatch quiet then. Needs Focus status
+    /// permission; without it this is always false. Notification banners are muted by macOS itself.
+    var quiet: Bool {
+        guard UserDefaults.standard.object(forKey: "respectFocus") as? Bool ?? true,
+              INFocusStatusCenter.default.authorizationStatus == .authorized else { return false }
+        return INFocusStatusCenter.default.focusStatus.isFocused == true
+    }
+
     func show(_ p: Peek, seconds: Double = 3.5) {
+        guard !quiet else { return }
         withAnimation(.spring(response: 0.42, dampingFraction: 0.8)) { peek = p }
         Task {
             try? await Task.sleep(for: .seconds(seconds))
@@ -868,6 +890,7 @@ final class Store: ObservableObject {
     /// From the Claude Code Notification hook: permission prompt or a reply waiting for you.
     func needsYou(_ project: String) {
         attention = (project, Date())
+        if !quiet { tap(times: 3) }
         show(Peek(icon: "hand.raised.fill", text: L("Claude needs you · %@", project), tint: palette(70)), seconds: 5)
     }
 
@@ -1151,6 +1174,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appDelegate = self
         let onboarded = UserDefaults.standard.bool(forKey: "onboarded")
         if !CommandLine.arguments.contains("--demo") && onboarded { Alerts.setUp() } // otherwise onboarding asks, with context
+        if onboarded, UserDefaults.standard.object(forKey: "respectFocus") as? Bool ?? true,
+           INFocusStatusCenter.default.authorizationStatus == .notDetermined {
+            INFocusStatusCenter.default.requestAuthorization { _ in }
+        }
         applyAppearance(UserDefaults.standard.string(forKey: "appearance") ?? "system")
         panel = NotchPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false
@@ -1797,6 +1824,8 @@ struct SettingsWindowView: View {
     @AppStorage("hideInShares") private var hideInShares = true
     @AppStorage("activity") private var activity = true
     @AppStorage("hotkey") private var hotkey = true
+    @AppStorage("respectFocus") private var respectFocus = true
+    @State private var focusDenied = false
     @State private var blocked = false
     @State private var hookOn = false
     @State private var hookError: String?
@@ -1884,6 +1913,18 @@ struct SettingsWindowView: View {
                 row(L("Hide from screen sharing"), L("You see it, Teams, Zoom and recordings don't")) {
                     Toggle("", isOn: $hideInShares).toggleStyle(NeonToggle()).labelsHidden()
                         .onChange(of: hideInShares) { _, _ in appDelegate?.applyPrivacy() }
+                }
+                Divider().opacity(0.4)
+                row(L("Quiet during Focus"), respectFocus && focusDenied ? L("Allow Focus status in System Settings ↗") : L("No notch strips while Focus or Do Not Disturb is on")) {
+                    Toggle("", isOn: $respectFocus).toggleStyle(NeonToggle()).labelsHidden()
+                        .onChange(of: respectFocus) { _, on in
+                            if on { INFocusStatusCenter.default.requestAuthorization { st in DispatchQueue.main.async { focusDenied = st == .denied } } }
+                        }
+                }
+                .onAppear { focusDenied = INFocusStatusCenter.default.authorizationStatus == .denied }
+                .onTapGesture {
+                    guard respectFocus && focusDenied else { return }
+                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Focus")!)
                 }
                 Divider().opacity(0.4)
                 row(L("Keyboard shortcut"), L("⌥⌘T opens the panel and keeps it open")) {

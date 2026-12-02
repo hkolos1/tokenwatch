@@ -19,12 +19,12 @@ line() { # seconds-ago, msg-id, stop_reason, output tokens
 } > $D/projects/p/s1.jsonl
 
 out=$(TW_DIR=$D $BIN --dump 2>/dev/null)
-echo "$out" | grep -q "today \$4.00" || { echo "FAIL cost: $out"; exit 1; }
+echo "$out" | grep -q "7d \$4.00" || { echo "FAIL cost: $out"; exit 1; } # 7d, not today: fixture may straddle midnight
 echo "$out" | grep -q "live demo-proj \$4.00 .* active true done true turn \$3.00 [56][0-9]s" || { echo "FAIL live: $(echo $out | grep live)"; exit 1; }
 
 csv=$(TW_DIR=$D $BIN --csv)
 [ "$(echo "$csv" | head -1)" = "date,account,project,model,requests,tokens,cost_usd" ] || { echo "FAIL csv header: $csv"; exit 1; }
-echo "$csv" | grep -q ",TW_DIR,demo-proj,claude-sonnet-5-5,3,400000,4.0000$" || { echo "FAIL csv row: $csv"; exit 1; }
+[ "$(echo "$csv" | awk -F, '$3=="demo-proj" {r+=$5; t+=$6; c+=$7} END {printf "%d %d %.4f", r, t, c}')" = "3 400000 4.0000" ] || { echo "FAIL csv rows: $csv"; exit 1; }
 
 echo '{"model":"opus","hooks":{"Stop":[{"matcher":"","hooks":[{"type":"command","command":"say hi"}]}]}}' > $D/settings.json
 TW_DIR=$D $BIN --hook on >/dev/null
