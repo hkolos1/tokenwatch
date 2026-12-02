@@ -199,8 +199,7 @@ struct SettingsWindowView: View {
                 Text(L("Claude limits and spend, living in your notch")).font(jb(11)).foregroundStyle(.secondary)
             }
             Spacer()
-            Text("v\(version)").font(jb(10.5, .semibold)).foregroundStyle(.secondary)
-                .padding(.horizontal, 10).padding(.vertical, 5).glass(Capsule())
+            VersionBadge(version: version)
         }
     }
 
@@ -565,6 +564,46 @@ private struct NeonSwitch: View {
             .onChanged { _ in pressed = true }
             .onEnded { _ in pressed = false; c.isOn.toggle() })
         .accessibilityRepresentation { Toggle(isOn: c.$isOn) { c.label } }
+    }
+}
+
+/// Header version tag: sparkle and version in the neon gradient on glass. Hover reveals the build
+/// date, click opens the project page.
+struct VersionBadge: View {
+    let version: String
+    @State private var hover = false
+
+    var built: String {
+        let d = Bundle.main.executableURL.flatMap { try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate } ?? Date()
+        let f = DateFormatter()
+        f.locale = uiLocale
+        f.dateFormat = "d MMM"
+        return f.string(from: d)
+    }
+
+    var body: some View {
+        let grad = LinearGradient(colors: neon, startPoint: .leading, endPoint: .trailing)
+        Button { NSWorkspace.shared.open(URL(string: "https://github.com/hkolos1/tokenwatch")!) } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "sparkle").font(.system(size: 10, weight: .bold))
+                    .rotationEffect(.degrees(hover ? 90 : 0))
+                Text("v\(version)").font(jb(11.5, .bold))
+                if hover {
+                    Text("· \(built)").font(jb(10.5, .medium)).foregroundStyle(Color.primary.opacity(0.55))
+                        .transition(.opacity.combined(with: .move(edge: .leading)))
+                }
+            }
+            .foregroundStyle(grad)
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(Capsule().fill(neon[1].opacity(hover ? 0.18 : 0.1)))
+            .glass(Capsule(), interactive: true)
+            .overlay(Capsule().stroke(LinearGradient(colors: neon.map { $0.opacity(hover ? 0.8 : 0.45) }, startPoint: .leading, endPoint: .trailing), lineWidth: 0.75))
+            .shadow(color: neon[1].opacity(hover ? 0.5 : 0.25), radius: hover ? 9 : 5)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(L("TokenWatch %@ · built %@ · open the project page", version, built))
+        .onHover { h in withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) { hover = h } }
     }
 }
 

@@ -35,7 +35,7 @@ let bs: [String: String] = [
     "LONGEST STREAK": "NAJDUŽI NIZ", "BUSIEST DAY": "NAJJAČI DAN", "PEAK HOUR": "NAJAKTIVNIJI SAT", "top model %@": "top model %@",
     "ACHIEVEMENTS · %d/%d": "DOSTIGNUĆA · %d/%d", "Year in review": "Pregled godine", "Create": "Napravi",
     "Wrapped card with streaks and %d/%d achievements": "Kartica godine sa nizovima i %d/%d dostignuća",
-    "Your year in review": "Tvoj pregled godine",
+    "Your year in review": "Tvoj pregled godine", "TokenWatch %@ · built %@ · open the project page": "TokenWatch %@ · build %@ · otvori stranicu projekta",
     "Cache expired · %@ · next reply ≈ %@": "Cache istekao · %@ · sljedeći odgovor ≈ %@", "cache expired · next ≈ %@": "cache istekao · sljedeći ≈ %@",
     "Idle past the prompt cache lifetime: the next reply re-writes the whole context. /compact or a new session is cheaper for a long one.": "Sesija miruje duže od trajanja cache-a: sljedeći odgovor ponovo upisuje cijeli kontekst. Za dugu sesiju je /compact ili nova sesija jeftinija.", "Claude Code limits and spend, from the notch": "Claude Code limiti i potrošnja, iz notcha", "Achievement unlocked · %@": "Novo dostignuće · %@",
     "%d-day streak · longest %d": "Niz od %d dana · najduži %d",
