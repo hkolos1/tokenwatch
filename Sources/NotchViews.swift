@@ -236,6 +236,17 @@ struct ExpandedView: View {
             HStack(spacing: 0) {
                 Text("TOKENWATCH").font(jb(10, .bold)).tracking(3)
                     .foregroundStyle(LinearGradient(colors: neon, startPoint: .leading, endPoint: .trailing))
+                let st = store.streak
+                if st.current >= 2 {
+                    HStack(spacing: 3) {
+                        Image(systemName: "flame.fill").font(.system(size: 10, weight: .bold))
+                        Text("\(st.current)").font(jb(10.5, .bold))
+                    }
+                    .foregroundStyle(LinearGradient(colors: gold, startPoint: .top, endPoint: .bottom))
+                    .shadow(color: gold[1].opacity(0.5), radius: 4)
+                    .padding(.leading, 10)
+                    .help(L("%d-day streak · longest %d", st.current, st.longest))
+                }
                 if store.accounts.count > 1 {
                     HStack(spacing: 14) {
                         ForEach(store.accounts) { a in
@@ -258,6 +269,9 @@ struct ExpandedView: View {
                             copiedStandup = true
                             Task { try? await Task.sleep(for: .seconds(1.5)); copiedStandup = false }
                         }
+                    }
+                    if let year = wrappedYear(), store.historyReady {
+                        HeaderButton(icon: "gift.fill", help: "Your year in review", tint: gold) { exportWrapped(store, year: year) }
                     }
                     HeaderButton(icon: "square.and.arrow.up", help: "Save weekly recap PNG to Downloads") {
                         exportRecap(u, label: sel == "all" ? "all accounts" : store.accounts.count > 1 ? store.accounts.first { $0.id == sel }?.name ?? "" : "")

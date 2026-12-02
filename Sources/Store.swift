@@ -60,9 +60,14 @@ final class Store: ObservableObject {
         Task { while true { await refreshFX(); try? await Task.sleep(for: .seconds(6 * 3600)) } }
         if CommandLine.arguments.contains("--demo") { loadDemo(); return }
         accounts = discoverAccounts()
+        history = History.load()
         Task { while true { await refreshLimits(); try? await Task.sleep(for: .seconds(15)) } } // per-account schedule decides
+        // backfill the daily history from every log once, then keep it fresh with each usage pass;
         // incremental reads make frequent passes cheap (~200 files: a few ms when nothing changed)
-        Task { while true { await refreshUsage(); try? await Task.sleep(for: .seconds(60)) } }
+        Task {
+            await backfill()
+            while true { await refreshUsage(); try? await Task.sleep(for: .seconds(60)) }
+        }
         Task { while true { await refreshLive(); try? await Task.sleep(for: .seconds(3)) } }
     }
 
@@ -99,6 +104,24 @@ final class Store: ObservableObject {
         u.lastDaySessions = 3
         u.lastDayProjects = [("api-gateway", 7.10), ("mobile-app", 3.90), ("docs-site", 1.40)].map { Row(id: $0.0, value: $0.1) }
         usages = ["demo-main": u, "all": u]
+        // a plausible year so the Wrapped card and streak have something to show
+        var h: [String: DayStat] = [:]
+        for back in 0..<330 {
+            let date = cal.date(byAdding: .day, value: -back, to: today)!, wd = cal.component(.weekday, from: date)
+            if (wd == 1 || wd == 7) && back % 3 != 0 || back % 17 == 5 { continue }
+            var s = DayStat(day: dayKey.string(from: date))
+            let f = 0.6 + 0.4 * sin(Double(back) / 23) + Double(back % 7) / 10
+            s.cost = 18 * f + (back == 40 ? 120 : 0)
+            s.tokens = s.cost * 2.4e6
+            s.sessions = 2 + back % 4
+            s.projects = ["api-gateway": s.cost * 0.42, "mobile-app": s.cost * 0.31, "design-system": s.cost * 0.18, "docs-site": s.cost * 0.09]
+            s.models = ["opus-5-5": s.cost * 0.9, "sonnet-5-5": s.cost * 0.1]
+            s.hours = shape.map { $0 * s.cost / 22 }
+            h[s.day] = s
+        }
+        history = h
+        historyReady = true
+        demoUnlocked = ["streak7", "night", "early", "marathon", "weekend", "bigday", "tsunami", "centurion"]
         u.today = 6.10; u.week = 48.90; u.month = 171.30
         u.projects = [("billing-core", 98.20), ("merchant-portal", 73.10)].map { Row(id: $0.0, value: $0.1) }
         usages["demo-work"] = u
@@ -145,6 +168,48 @@ final class Store: ObservableObject {
         scanning = true
         usages = await scanner.scan(accounts)
         scanning = false
+        guard historyReady else { return }
+        // whole days only, so a half-read first day never replaces a complete stored one
+        let since = Calendar.current.date(byAdding: .day, value: -29, to: Calendar.current.startOfDay(for: Date()))!
+        merge(await scanner.dayStats(accounts, since: since))
+        checkAchievements()
+    }
+
+    // MARK: history, streaks, achievements
+
+    @Published var history: [String: DayStat] = [:]
+    @Published var historyReady = false
+    var demoUnlocked: Set<String>? // --demo shows a fixed set instead of the real one
+    var streak: (current: Int, longest: Int) { streaks(history) }
+
+    func backfill() async {
+        merge(await scanner.dayStats(accounts, since: nil))
+        historyReady = true
+        checkAchievements()
+    }
+
+    /// Keeps the fuller version of each day: logs Claude Code already deleted can't shrink stored history.
+    func merge(_ stats: [DayStat]) {
+        var h = history
+        for s in stats where s.cost >= (h[s.day]?.cost ?? 0) { h[s.day] = s }
+        history = h
+        History.save(h)
+    }
+
+    /// Newly earned achievements get a gold strip, one after another. The first check after install
+    /// records what was already earned without announcing it.
+    func checkAchievements() {
+        let st = streak, days = Array(history.values), d = UserDefaults.standard
+        let now = Set(achievements.filter { $0.test(days, st) }.map(\.id))
+        let seen = Set(d.stringArray(forKey: "achievements") ?? [])
+        d.set(now.union(seen).sorted(), forKey: "achievements")
+        guard d.bool(forKey: "achievementsSeeded") else { d.set(true, forKey: "achievementsSeeded"); return }
+        for (i, a) in achievements.filter({ now.contains($0.id) && !seen.contains($0.id) }).enumerated() {
+            Task {
+                try? await Task.sleep(for: .seconds(Double(i) * 4.5))
+                show(Peek(icon: a.icon, text: L("Achievement unlocked · %@", L(a.title)), tint: gold), seconds: 4)
+            }
+        }
     }
 
     @Published var peek: Peek?

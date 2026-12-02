@@ -296,6 +296,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.place() }
         }
+        if CommandLine.arguments.contains("--wrapped") { // debug: write the Wrapped card once history is in, then quit
+            Task {
+                while !store.historyReady { try? await Task.sleep(for: .seconds(0.5)) }
+                exportWrapped(store, year: wrappedYear() ?? Calendar.current.component(.year, from: Date()))
+                NSApp.terminate(nil)
+            }
+            return
+        }
         if CommandLine.arguments.contains("--recap") { // debug: write the card from current data, then quit
             Task { try? await Task.sleep(for: .seconds(store.scanning ? 15 : 0.5)); exportRecap(store.usages["all"] ?? Usage(), label: ""); NSApp.terminate(nil) }
             return
@@ -387,6 +395,9 @@ struct TokenWatchApp: App {
             print("live \(l.project) \(money(l.cost)) since \(clock(l.started)) active \(l.active) done \(l.done) turn \(money(l.turnCost)) \(Int(l.last.timeIntervalSince(l.turnStart)))s")
         }
         print("scan \(String(format: "%.1f", -t0.timeIntervalSinceNow))s  \(accounts.count) account(s)")
+        let days = await scanner.dayStats(accounts, since: nil) // from the logs only; --dump never touches history.json
+        let st = streaks(Dictionary(days.map { ($0.day, $0) }) { a, _ in a })
+        print("streak current \(st.current) longest \(st.longest)")
         for a in accounts + [Account(id: "all", name: "ALL", plan: "", dir: nil)] {
             let u = all[a.id] ?? Usage()
             print("[\(a.name)] \(a.plan)  \(a.dir?.path ?? (a.id == "all" ? "" : "no config dir found"))  \(a.id)")

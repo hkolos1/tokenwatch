@@ -31,6 +31,7 @@ A macOS notch app that shows your live Claude plan limits, predicts when you wil
 - **Your currency.** USD, EUR, BAM, RSD, MKD, ALL and the rest of Europe, at the day's ECB reference rate.
 - **When you work.** Today's spend by hour next to a 30-day weekday × hour heatmap. Off in Settings if you want the compact panel.
 - **Standup line.** One click copies "Yesterday with Claude Code: 3 sessions on api-gateway, mobile-app (+1), $12.40 API value, weekly limit at 41%." (Monday reports Friday.) Can be switched off.
+- **Streaks, achievements and Wrapped.** A 🔥 day streak in the panel, ten achievements (Night owl, Weekend warrior, Token tsunami, …) that drop a gold strip from the notch when earned, and a year-in-review card in December. TokenWatch keeps its own daily totals, so the year survives Claude Code's 30-day log cleanup.
 - **Weekly recap and CSV.** One click saves a shareable PNG card of your week, another exports 30 days as CSV (day × account × project × model).
 
 **Around it**
@@ -73,6 +74,11 @@ A macOS notch app that shows your live Claude plan limits, predicts when you wil
 <td align="center"><sub>First-run tour</sub></td>
 </tr>
 </table>
+
+<p align="center">
+  <img src="docs/images/wrapped.png" alt="Wrapped 2026 card: API value for the year, months, active days, longest streak, busiest day, peak hour, top projects and achievements" width="440">
+</p>
+<p align="center"><sub>Wrapped, from the 🎁 button in December or Settings any time</sub></p>
 
 ## How it works
 
@@ -170,11 +176,12 @@ claude-work   # then /login with the second account
 | `--demo` | Uses fake but plausible data (two accounts), used for the images in this README |
 | `--recap` | Writes the weekly recap PNG to Downloads, then exits |
 | `--csv` | Prints 30 days of usage as CSV (USD) to stdout, then exits |
+| `--wrapped` | Writes the Wrapped card for this year to Downloads, then exits |
 | `--onboarding` | Opens the first-run tour even if you have seen it |
 | `--hook on\|off` | Installs or removes the Claude Code Notification hook in every profile, then exits |
 | `TW_DIR=<dir>` | Points `--dump` and `--hook` at one profile dir instead of the discovered ones |
 
-`tests/check.sh` builds a debug binary and checks log pricing, turn detection, CSV export and the hook installer against a throwaway profile.
+`tests/check.sh` builds a debug binary and checks log pricing, turn detection, the standup line, streaks, CSV export and the hook installer against throwaway profiles.
 
 ```sh
 ./TokenWatch.app/Contents/MacOS/TokenWatch --dump
@@ -195,7 +202,8 @@ Sources/
   Look.swift               Palette, island shape, rings, spinners
   NotchViews.swift         Island, expanded panel, activity row, header buttons
   Settings.swift           Settings window, tour, currency picker, toggles, buttons
-  Recap.swift              Weekly recap card
+  Recap.swift              Weekly recap card, standup line
+  Wrapped.swift            Daily history, streaks, achievements, Wrapped card
 Fonts/                     JetBrains Mono (OFL)
 design/                    App icon source (fuel-gauge.html), banner and icon explorations
 docs/images/               README images
@@ -213,7 +221,7 @@ TokenWatch has no accounts, analytics or telemetry. It never stores or refreshes
 |---|---|
 | **Network** | `api.anthropic.com` for your limits. Exchange rates from the ECB (and open.er-api.com for RSD, MKD, ALL) only when you pick a currency other than USD |
 | **Reads** | Claude Code tokens in the keychain, Claude Code logs and `.claude.json` (plan type only, never your email) in each profile |
-| **Writes** | Its own preferences, the recap PNG when you ask for one, and the hook in `settings.json` only if you turn it on |
+| **Writes** | Its own preferences, daily totals in `~/Library/Application Support/TokenWatch/history.json` (cost, tokens, sessions, project and model names per day), PNG and CSV files when you ask for them, and the hook in `settings.json` only if you turn it on |
 | **Screen** | The island is excluded from screen sharing and recordings by default |
 
 ## Brand

@@ -115,6 +115,12 @@ struct SettingsWindowView: View {
                         row(L("Export CSV"), L("30 days by day, account, project and model")) {
                             PillButton(icon: "square.and.arrow.down", label: L("Export"), showsLabel: true) { Task { await store.exportCSV() } }
                         }
+                        Divider().opacity(0.4)
+                        row(L("Year in review"), L("Wrapped card with streaks and %d/%d achievements", (store.demoUnlocked ?? Set(UserDefaults.standard.stringArray(forKey: "achievements") ?? [])).count, achievements.count)) {
+                            PillButton(icon: "gift.fill", label: L("Create"), tint: gold, showsLabel: true) {
+                                exportWrapped(store, year: wrappedYear() ?? Calendar.current.component(.year, from: Date()))
+                            }
+                        }
                     }
                 }
                 .frame(width: columnWidth)

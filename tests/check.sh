@@ -29,6 +29,12 @@ out=$(TW_DIR=$D $BIN --dump 2>/dev/null)
 echo "$out" | grep -q "standup .* with Claude Code: 1 session on demo-proj, \$0.50 API value." || { echo "FAIL standup: $(echo "$out" | grep standup)"; exit 1; }
 rm $D/projects/p/s0.jsonl
 
+# streaks: a separate profile active 1, 2, 3 and 5 days ago (today idle) → current 3, longest 3
+D2=$(mktemp -d); mkdir -p $D2/projects/p
+for d in 1 2 3 5; do line $(( d * 86400 )) s$d end_turn 1000; done > $D2/projects/p/s.jsonl
+TW_DIR=$D2 $BIN --dump 2>/dev/null | grep -q "streak current 3 longest 3" || { echo "FAIL streak: $(TW_DIR=$D2 $BIN --dump 2>/dev/null | grep streak)"; rm -rf $D2; exit 1; }
+rm -rf $D2
+
 csv=$(TW_DIR=$D $BIN --csv)
 [ "$(echo "$csv" | head -1)" = "date,account,project,model,requests,tokens,cost_usd" ] || { echo "FAIL csv header: $csv"; exit 1; }
 [ "$(echo "$csv" | awk -F, '$3=="demo-proj" {r+=$5; t+=$6; c+=$7} END {printf "%d %d %.4f", r, t, c}')" = "3 400000 4.0000" ] || { echo "FAIL csv rows: $csv"; exit 1; }
