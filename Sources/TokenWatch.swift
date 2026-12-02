@@ -1962,11 +1962,7 @@ struct SettingsWindowView: View {
                         }
                         Divider().opacity(0.4)
                         row(L("Export CSV"), L("30 days by day, account, project and model")) {
-                            Button { Task { await store.exportCSV() } } label: {
-                                Label(L("Export"), systemImage: "tablecells").font(jb(11.5, .semibold))
-                                    .padding(.horizontal, 14).padding(.vertical, 7).contentShape(Capsule())
-                            }
-                            .buttonStyle(.plain).glass(Capsule(), interactive: true)
+                            PillButton(icon: "square.and.arrow.down", label: L("Export"), showsLabel: true) { Task { await store.exportCSV() } }
                         }
                     }
                 }
@@ -2030,8 +2026,8 @@ struct SettingsWindowView: View {
                 Image(systemName: "lock.shield")
                 Text(L("No accounts, no telemetry. Your data stays on this Mac."))
                 Spacer()
-                Button(L("Welcome tour")) { appDelegate?.showOnboarding() }.font(jb(11, .semibold)).modifier(GlassButton())
-                Button(L("Quit")) { NSApp.terminate(nil) }.font(jb(11, .semibold)).modifier(GlassButton())
+                PillButton(icon: "sparkles", label: L("Welcome tour")) { appDelegate?.showOnboarding() }
+                PillButton(icon: "power", label: L("Quit"), tint: palette(95)) { NSApp.terminate(nil) }
             }
             .font(jb(10.5)).foregroundStyle(.secondary)
         }
@@ -2409,6 +2405,42 @@ struct NeonToggle: ToggleStyle {
         .contentShape(Capsule())
         .onTapGesture { withAnimation(.spring(response: 0.32, dampingFraction: 0.68)) { c.isOn.toggle() } }
         .accessibilityRepresentation { Toggle(isOn: c.$isOn) { c.label } }
+    }
+}
+
+/// Glass capsule button. Icon-only by default: on hover the label slides out next to the icon,
+/// the icon picks up the neon gradient and the capsule glows. `showsLabel` keeps the label visible.
+struct PillButton: View {
+    let icon: String
+    let label: String
+    var tint: [Color] = neon
+    var showsLabel = false
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        let open = hover || showsLabel
+        let grad = LinearGradient(colors: tint, startPoint: .leading, endPoint: .trailing)
+        Button(action: action) {
+            HStack(spacing: 7) {
+                Image(systemName: icon).font(.system(size: 12, weight: .semibold))
+                if open {
+                    Text(label).font(jb(11, .semibold)).lineLimit(1).fixedSize()
+                        .transition(.opacity.combined(with: .move(edge: .trailing)))
+                }
+            }
+            .foregroundStyle(hover ? AnyShapeStyle(grad) : AnyShapeStyle(Color.primary.opacity(0.75)))
+            .padding(.horizontal, open ? 13 : 0)
+            .frame(minWidth: 32, minHeight: 32)
+            .background(Capsule().fill(tint[1].opacity(hover ? 0.16 : 0)))
+            .glass(Capsule(), interactive: true)
+            .overlay(Capsule().stroke(LinearGradient(colors: tint.map { $0.opacity(hover ? 0.7 : 0) }, startPoint: .leading, endPoint: .trailing), lineWidth: 0.75))
+            .shadow(color: tint[1].opacity(hover ? 0.45 : 0), radius: 8)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(label)
+        .onHover { h in withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) { hover = h } }
     }
 }
 
