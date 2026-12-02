@@ -189,7 +189,7 @@ let bs: [String: String] = [
     "Run claude and /login, TokenWatch picks it up within a minute.": "Pokreni claude i /login, TokenWatch ga nađe za minutu.",
     "More accounts?": "Još naloga?",
     "Each one is a Claude Code profile. Log in once with it and it shows up as a tab:": "Svaki je zaseban Claude Code profil. Prijavi se jednom i pojavi se kao tab:",
-    "Copy": "Kopiraj", "Copied": "Kopirano", "A few extras": "Par dodataka", "Allow": "Dozvoli", "Open": "Otvori",
+    "Copy": "Kopiraj", "Copied": "Kopirano", "# then run claude-work and /login once": "# zatim pokreni claude-work i jednom /login", "A few extras": "Par dodataka", "Allow": "Dozvoli", "Open": "Otvori",
     "Everything here lives in Settings too: open TokenWatch from Finder.": "Sve ovo je i u Postavkama: otvori TokenWatch iz Findera.",
     "TokenWatch lives here · hover to open": "TokenWatch je ovdje · pređi mišem da otvoriš", "Keyboard shortcut": "Prečica",
     "⌥⌘T opens the panel and keeps it open": "⌥⌘T otvara panel i drži ga otvorenim",
@@ -1060,6 +1060,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var hiddenForFullscreen = false
     var pinned = false
     var pinVisited = false // pinned panel closes once the mouse has been in it and left
+    var holdClosed = false // stays collapsed until the mouse leaves the notch once
 
     func togglePin() {
         if menuBar { togglePopover(); return }
@@ -1146,6 +1147,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if settingsWindow == nil { settingsWindow = glassWindow("TokenWatch Settings", SettingsWindowView(store: store)) }
         NSApp.activate(ignoringOtherApps: true)
         settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    /// Gear in the island / popover: fold the panel away and bring up the real settings window.
+    func openSettingsFromPanel() {
+        popover?.performClose(nil)
+        pinned = false
+        holdClosed = true // the mouse is still on the notch; don't spring back open over the window
+        withAnimation(.spring(response: 0.42, dampingFraction: 0.8)) { model.expanded = false }
+        panel.ignoresMouseEvents = true
+        showSettings()
     }
 
     func showOnboarding() {
@@ -1263,6 +1274,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let body = NSRect(x: pf.midX - bodySize.width / 2 - 12, y: top - model.notchH - bodyHeight - 16,
                           width: bodySize.width + 24, height: bodyHeight + 14)
         let inside = neck.contains(m) || (model.expanded && body.contains(m))
+        if holdClosed { if !inside { holdClosed = false }; return }
         if pinned {
             if inside { pinVisited = true; return }
             if !pinVisited { return }
@@ -2090,6 +2102,62 @@ struct SettingsWindowView: View {
     }
 }
 
+/// Terminal-style snippet: title bar, highlighted lines, copy button that flips to a check for a moment.
+struct CodeBlock: View {
+    let title: String
+    let copy: String
+    let lines: [Text]
+    @State private var copied = false
+    @State private var hover = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                ForEach([Color(hex: 0xFF5F57), Color(hex: 0xFEBC2E), Color(hex: 0x28C840)], id: \.self) { Circle().fill($0.opacity(0.85)).frame(width: 7, height: 7) }
+                Text(title).font(jb(9.5, .semibold)).foregroundStyle(Color.primary.opacity(0.45)).padding(.leading, 6)
+                Spacer()
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(copy, forType: .string)
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { copied = true }
+                    Task { try? await Task.sleep(for: .seconds(1.5)); withAnimation { copied = false } }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.system(size: 10, weight: .bold))
+                            .contentTransition(.symbolEffect(.replace))
+                        Text(copied ? L("Copied") : L("Copy")).font(jb(10, .semibold))
+                    }
+                    .foregroundStyle(copied || hover ? AnyShapeStyle(LinearGradient(colors: neon, startPoint: .leading, endPoint: .trailing))
+                                                     : AnyShapeStyle(Color.primary.opacity(0.6)))
+                    .padding(.horizontal, 9).padding(.vertical, 4)
+                    .background(Capsule().fill(Color.primary.opacity(hover ? 0.1 : 0.05)))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 7)
+            .background(Color.primary.opacity(0.04))
+            Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 0.5)
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(lines.indices, id: \.self) { i in
+                    HStack(spacing: 10) {
+                        Text(i == 0 ? "$" : " ").foregroundStyle(Color.primary.opacity(0.25))
+                        lines[i].lineLimit(1).truncationMode(.middle)
+                    }
+                }
+            }
+            .font(jb(10.5))
+            .textSelection(.enabled)
+            .padding(.horizontal, 12).padding(.vertical, 10)
+        }
+        .background(shape.fill(Color(light: 0xF4F4F7, dark: 0x0B0B12).opacity(0.75)))
+        .overlay(shape.stroke(Color.primary.opacity(0.1), lineWidth: 0.5))
+        .clipShape(shape)
+    }
+}
+
 /// First-launch tour: what TokenWatch is, which accounts it found, and the few things worth switching on.
 struct OnboardingView: View {
     @ObservedObject var store: Store
@@ -2098,7 +2166,6 @@ struct OnboardingView: View {
     @State private var notif: Bool? // nil = not asked yet in this tour
     @State private var hookOn = false
     @State private var login = SMAppService.mainApp.status == .enabled
-    @State private var copied = false
     let grad = LinearGradient(colors: neon, startPoint: .leading, endPoint: .trailing)
     let alias = "alias claude-work='CLAUDE_CONFIG_DIR=~/.claude-work claude'"
 
@@ -2199,16 +2266,12 @@ struct OnboardingView: View {
             }
             card {
                 tip("plus.circle", L("More accounts?"), L("Each one is a Claude Code profile. Log in once with it and it shows up as a tab:"))
-                HStack {
-                    Text(alias).font(jb(10)).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-                    Spacer()
-                    Button(copied ? L("Copied") : L("Copy")) {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(alias, forType: .string)
-                        copied = true
-                    }
-                    .font(jb(10.5, .semibold)).modifier(GlassButton())
-                }
+                CodeBlock(title: "zsh · ~/.zshrc", copy: alias, lines: [
+                    Text("alias ").foregroundStyle(neon[1]) + Text("claude-work").foregroundStyle(neon[0])
+                        + Text("=").foregroundStyle(Color.primary.opacity(0.6))
+                        + Text("'CLAUDE_CONFIG_DIR=~/.claude-work claude'").foregroundStyle(Color(light: 0xB45309, dark: 0xFFB13D)),
+                    Text(L("# then run claude-work and /login once")).foregroundStyle(Color.primary.opacity(0.4)),
+                ])
             }
         }
     }
@@ -2345,83 +2408,9 @@ struct GlassButton: ViewModifier {
     }
 }
 
-struct SettingsView: View {
-    @ObservedObject var store: Store
-    @AppStorage("language") private var language = "system"
-    @AppStorage("alerts") private var alerts = true
-    @AppStorage("appearance") private var appearance = "system"
-    @AppStorage("display") private var display = "notch"
-    @State private var login = SMAppService.mainApp.status == .enabled
-    @State private var loginError: String?
-
-    func setLogin(_ on: Bool) {
-        loginError = setLaunchAtLogin(on)
-        login = SMAppService.mainApp.status == .enabled
-    }
-
-    func option(_ label: String, _ selected: Bool, _ action: @escaping () -> Void) -> some View { choice(L(label), selected, action: action) }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            caption(L("SETTINGS"))
-            HStack(spacing: 18) {
-                caption(L("APPEARANCE")).frame(width: 150, alignment: .leading)
-                ForEach(["system", "light", "dark"], id: \.self) { m in
-                    option(m, m == appearance) { appearance = m; applyAppearance(m) }
-                }
-            }
-            HStack(spacing: 18) {
-                caption(L("SHOW IN")).frame(width: 150, alignment: .leading)
-                option("notch", display == "notch") { display = "notch"; appDelegate?.applyDisplay() }
-                option("menu bar", display == "menubar") { display = "menubar"; appDelegate?.applyDisplay() }
-            }
-            if display == "menubar" { // macOS hides new status items until the user allows them
-                Button { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.ControlCenter-Settings.extension")!) } label: {
-                    Text(L("Not in the menu bar? Allow TokenWatch in System Settings › Menu Bar ↗")).font(jb(10)).foregroundStyle(Color.primary.opacity(0.55))
-                }
-                .buttonStyle(.plain)
-            }
-            HStack(spacing: 18) {
-                caption(L("CURRENCY")).frame(width: 150, alignment: .leading)
-                Menu {
-                    ForEach(currencies, id: \.self) { c in Button(c) { store.setCurrency(c) } }
-                } label: {
-                    Text(store.currency).font(jb(12, .bold))
-                }
-                .menuStyle(.borderlessButton).fixedSize()
-                if store.currency != "USD" {
-                    Text(fxCode == store.currency
-                         ? "1 USD = \(String(format: fxMul >= 10 ? "%.2f" : "%.4f", fxMul)) \(fxCode) · ECB \(store.fx?.day ?? "")"
-                         : L("fetching rates…"))
-                        .font(jb(10)).foregroundStyle(Color.primary.opacity(0.45))
-                }
-            }
-            HStack(spacing: 18) {
-                caption(L("LANGUAGE")).frame(width: 150, alignment: .leading)
-                option("system", language == "system") { language = "system"; store.languageChanged() }
-                option("English", language == "en") { language = "en"; store.languageChanged() }
-                option("Bosanski", language == "bs") { language = "bs"; store.languageChanged() }
-            }
-            HStack(spacing: 18) {
-                caption(L("ALERTS")).frame(width: 150, alignment: .leading)
-                option("on", alerts) { alerts = true; Alerts.setUp() }
-                option("off", !alerts) { alerts = false }
-            }
-            HStack(spacing: 18) {
-                caption(L("LAUNCH AT LOGIN")).frame(width: 150, alignment: .leading)
-                option("on", login) { setLogin(true) }
-                option("off", !login) { setLogin(false) }
-            }
-            if let loginError { Text(loginError).font(jb(10)).foregroundStyle(palette(95)[0]) }
-        }
-    }
-
-}
-
 struct ExpandedView: View {
     @ObservedObject var store: Store
     @State private var shown = false
-    @State private var settings = false
     @State private var tab: String? // account id or "all"; nil = riskiest account
     @AppStorage("language") private var language = "system"
     @AppStorage("activity") private var activity = true
@@ -2453,7 +2442,7 @@ struct ExpandedView: View {
                     HeaderButton(icon: "square.and.arrow.up", help: "Save weekly recap PNG to Downloads") {
                         exportRecap(u, label: sel == "all" ? "all accounts" : store.accounts.count > 1 ? store.accounts.first { $0.id == sel }?.name ?? "" : "")
                     }
-                    HeaderButton(icon: settings ? "xmark" : "gearshape", help: settings ? "Back to dashboard" : "Settings") { settings.toggle() }
+                    HeaderButton(icon: "gearshape", help: "Settings") { appDelegate?.openSettingsFromPanel() }
                     HeaderButton(icon: "power", help: "Quit TokenWatch", tint: palette(95)) { NSApp.terminate(nil) }
                 }
                 .padding(.leading, 8)
@@ -2461,9 +2450,7 @@ struct ExpandedView: View {
             .font(jb(11, .semibold))
             .foregroundStyle(Color.primary.opacity(0.5))
 
-            if settings {
-                SettingsView(store: store)
-            } else {
+            Group {
                 HStack(alignment: .top, spacing: 26) {
                     gauge(claude)
                     cost(u)

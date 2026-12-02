@@ -63,7 +63,7 @@ A macOS notch app that shows your live Claude plan limits, predicts when you wil
 <td><img src="docs/images/recap.png" alt="Weekly recap card: API value for 7 days, change vs last week, daily bars, top projects, streak, active days, tokens and top model"></td>
 </tr>
 <tr>
-<td align="center"><sub>Settings, opened by launching the app from Finder</sub></td>
+<td align="center"><sub>Settings, opened from the gear in the panel or by launching the app from Finder</sub></td>
 <td align="center"><sub>Weekly recap PNG</sub></td>
 </tr>
 <tr>
