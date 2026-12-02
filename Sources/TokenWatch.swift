@@ -77,6 +77,15 @@ struct Peek: Equatable {
     let icon: String
     let text: String
     let tint: [Color]
+    var ring: ResetFx? = nil // reset strips show the spilling ring instead of the icon
+}
+
+/// A limit window rolled over: the ring drains from `prev`, spills, sweeps full and settles on `now`.
+struct ResetFx: Equatable {
+    let prev: Double
+    let now: Double
+    let start = Date()
+    static let length = 2.2
 }
 
 struct Entry {
@@ -867,6 +876,7 @@ final class Store: ObservableObject {
     }
 
     @Published var peek: Peek?
+    @Published var resetFx: [String: ResetFx] = [:] // account id + limit name
     @Published var attention: (project: String, since: Date)?
     private var lastEffective: [String: Double] = [:]
 
@@ -911,8 +921,10 @@ final class Store: ObservableObject {
             for l in limits(a.id) where l.name == "Session (5h)" || l.name == "Weekly" {
                 let k = a.id + l.name, eff = l.effective
                 if let prev = lastEffective[k], prev >= 5, eff <= max(0, prev - 20) {
-                    let name = L(l.windowMin > 300 ? "Weekly limit" : "Session limit")
-                    show(Peek(icon: "arrow.counterclockwise.circle.fill", text: L("%@ reset · fresh %d%%", name, Int(eff.rounded())) + (accounts.count > 1 ? " · \(a.name)" : ""), tint: neon))
+                    let name = L(l.windowMin > 300 ? "Weekly limit" : "Session limit"), fx = ResetFx(prev: prev, now: eff)
+                    resetFx[k] = fx
+                    show(Peek(icon: "arrow.counterclockwise.circle.fill", text: L("%@ reset · fresh %d%%", name, Int(eff.rounded())) + (accounts.count > 1 ? " · \(a.name)" : ""), tint: neon, ring: fx), seconds: 4)
+                    Task { try? await Task.sleep(for: .seconds(ResetFx.length + 0.3)); if resetFx[k] == fx { resetFx[k] = nil } }
                 }
                 lastEffective[k] = eff
             }
@@ -1428,6 +1440,48 @@ struct Ring: View {
     }
 }
 
+/// Drain → spill → full sweep → settle, driven by time since the reset so it needs no animation state.
+struct ResetRing: View {
+    let fx: ResetFx
+    let width: CGFloat
+    var glow: CGFloat = 3
+
+    static func value(_ fx: ResetFx, _ t: Double) -> Double {
+        func ease(_ x: Double) -> Double { x < 0.5 ? 2 * x * x : 1 - pow(-2 * x + 2, 2) / 2 }
+        switch t {
+        case ..<0.7: return fx.prev * (1 - ease(t / 0.7))                       // drain
+        case ..<1.4: return 100 * ease((t - 0.7) / 0.7)                         // sweep full
+        case ..<2.0: return 100 + (fx.now - 100) * ease((t - 1.4) / 0.6)        // settle
+        default: return fx.now
+        }
+    }
+
+    var body: some View {
+        TimelineView(.animation) { tl in
+            let t = tl.date.timeIntervalSince(fx.start), v = Self.value(fx, t)
+            let flash = t > 0.7 && t < 1.6 ? sin((t - 0.7) / 0.9 * .pi) : 0
+            ZStack {
+                Ring(value: v, width: width, colors: neon, glow: glow + 8 * flash)
+                // spill: drops fall from the shrinking tip while the ring drains
+                GeometryReader { g in
+                    let r = g.size.width / 2
+                    ForEach(0..<7, id: \.self) { i in
+                        let born = Double(i) * 0.08, age = t - born
+                        if age > 0 && age < 0.9 {
+                            let at = Self.value(fx, born) / 100 * 2 * .pi - .pi / 2
+                            let x = r + cos(at) * r + CGFloat(i % 2 == 0 ? 1 : -1) * CGFloat(age) * r * 0.5
+                            let y = r + sin(at) * r + CGFloat(age * age) * r * 3
+                            Circle().fill(neon[i % 2]).frame(width: width * 0.9, height: width * 0.9)
+                                .position(x: x, y: y).opacity(1 - age / 0.9)
+                                .shadow(color: neon[1].opacity(0.8), radius: 3)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // TimelineView-driven (no repeatForever state) so the loop never leaks into parent layout animations
 struct Spinner: View {
     var size: CGFloat = 18
@@ -1521,14 +1575,20 @@ struct NotchView: View {
 
             HStack(spacing: 5) {
                 if let idx { Text(idx).font(jb(8, .bold)).opacity(0.5) }
-                if let s = session {
+                if let s = session, let fx = worst.flatMap({ store.resetFx[$0.id + s.name] }) {
+                    ResetRing(fx: fx, width: 2.6).frame(width: 13, height: 13)
+                    Text("\(Int(s.effective.rounded()))%")
+                } else if let s = session {
                     Ring(value: s.effective, width: 2.6, colors: palette(sev(s)), glow: 3).frame(width: 13, height: 13)
                     Text("\(Int(s.effective.rounded()))%")
                 } else {
                     Spinner(size: 13, width: 2.2)
                 }
                 Spacer(minLength: model.notchW)
-                if let w = weekly {
+                if let w = weekly, let fx = worst.flatMap({ store.resetFx[$0.id + w.name] }) {
+                    Text("\(Int(w.effective.rounded()))%")
+                    ResetRing(fx: fx, width: 2.6).frame(width: 13, height: 13)
+                } else if let w = weekly {
                     Text("\(Int(w.effective.rounded()))%")
                     Ring(value: w.effective, width: 2.6, colors: palette(sev(w)), glow: 3).frame(width: 13, height: 13)
                 } else {
@@ -1546,9 +1606,13 @@ struct NotchView: View {
 
             if let peek {
                 HStack(spacing: 9) {
-                    Image(systemName: peek.icon).font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(LinearGradient(colors: peek.tint, startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .shadow(color: peek.tint[0].opacity(0.7), radius: 6)
+                    if let fx = peek.ring {
+                        ResetRing(fx: fx, width: 3).frame(width: 18, height: 18)
+                    } else {
+                        Image(systemName: peek.icon).font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(LinearGradient(colors: peek.tint, startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .shadow(color: peek.tint[0].opacity(0.7), radius: 6)
+                    }
                     Text(peek.text).font(jb(12, .semibold)).foregroundStyle(.white.opacity(0.92)).lineLimit(1)
                 }
                 .frame(width: max(model.neckW, 470) - 28, height: 40)

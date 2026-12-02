@@ -20,7 +20,7 @@ A macOS notch app that shows your live Claude plan limits, predicts when you wil
 **In the notch**
 - **Lives in the notch.** No Dock icon, no window. Two small rings sit in black "wings" on either side of the notch: the 5-hour session on the left, the weekly limit on the right. Prefer the menu bar? Switch to a status item with a popover in Settings.
 - **Hover to expand.** The island springs open into a Liquid Glass panel. A narrow neck hugs the notch, so the menu bar icons next to it stay visible.
-- **Dynamic Island moments.** The island drops a one-line strip when an agent finishes a turn (`Done · project · cost · time`), when a limit window resets, and, with the optional Claude Code hook, when Claude is waiting for you. While Claude waits, the glow pulses orange until work resumes.
+- **Dynamic Island moments.** The island drops a one-line strip when an agent finishes a turn (`Done · project · cost · time`), when a limit window resets (the ring drains, spills and refills), and, with the optional Claude Code hook, when Claude is waiting for you. While Claude waits, the glow pulses orange until work resumes.
 - **Breathes while an agent works.** The glow breathes gently while a Claude Code session is writing, and pulses when a limit is in danger. Its colour comes from your wallpaper.
 
 **Limits and money**
