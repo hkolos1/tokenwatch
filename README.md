@@ -140,6 +140,20 @@ flowchart TD
 | Claude | Claude Code logged in with a Claude plan, so the OAuth token exists in the keychain |
 | To build | Swift 6. Full Xcode for Siri and Shortcuts (the App Intents metadata tool ships only with Xcode); without it the build still works, minus Siri |
 
+## Install
+
+1. Download `TokenWatch-0.1.dmg` from [Releases](https://github.com/hkolos1/tokenwatch/releases/latest) and drag **TokenWatch** into **Applications**.
+2. Open it. macOS says it *could not verify TokenWatch is free of malware*. Click **Done**.
+3. Open **System Settings › Privacy & Security**, scroll to *"TokenWatch" was blocked*, click **Open Anyway** and confirm with your password.
+
+Prefer the terminal? This does steps 2 and 3 in one go:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/TokenWatch.app && open /Applications/TokenWatch.app
+```
+
+TokenWatch is ad-hoc signed, not notarized (that needs a paid Apple Developer account), so macOS asks once per version. Managed company Macs may block **Open Anyway**; then build from source below. Every notched MacBook is Apple Silicon, which is what the release targets.
+
 ## Install from source
 
 ```sh
@@ -149,7 +163,7 @@ cd tokenwatch
 open TokenWatch.app
 ```
 
-`build.sh` runs a release `swift build`, assembles `TokenWatch.app` with the font and icon, and ad-hoc signs it. Move the app to `/Applications` if you want to keep it.
+`build.sh` runs a release `swift build`, assembles `TokenWatch.app` with the font and icon, and ad-hoc signs it. Move the app to `/Applications` if you want to keep it. `./dmg.sh` builds the app and packs it into `TokenWatch-<version>.dmg` for sharing.
 
 On first launch macOS may ask whether `security` can access the "Claude Code-credentials" keychain item. Choose **Always Allow**. Launching the app from Finder opens Settings; launched at login it starts quietly.
 
@@ -209,6 +223,7 @@ Fonts/                     JetBrains Mono (OFL)
 design/                    App icon source (fuel-gauge.html), banner and icon explorations
 docs/images/               README images
 build.sh                   Build and bundle TokenWatch.app, incl. App Intents metadata
+dmg.sh                     Build and pack TokenWatch-<version>.dmg
 tests/check.sh             Smoke test with a throwaway profile
 ```
 
