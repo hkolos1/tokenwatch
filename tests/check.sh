@@ -1,0 +1,35 @@
+#!/bin/zsh
+# Smoke test for log parsing, live-session turn detection and the Claude Code hook installer.
+# Usage: ./tests/check.sh   (builds debug, uses a throwaway profile dir, touches nothing real)
+set -e
+cd "$(dirname "$0")/.."
+swift build >/dev/null
+BIN=.build/debug/TokenWatch
+D=$(mktemp -d); trap 'rm -rf $D' EXIT
+mkdir -p $D/projects/p
+
+now=$(date -u +%s)
+ts() { date -u -r $(( now - $1 )) +%Y-%m-%dT%H:%M:%S.000Z; }
+line() { # seconds-ago, msg-id, stop_reason, output tokens
+  echo "{\"type\":\"assistant\",\"timestamp\":\"$(ts $1)\",\"cwd\":\"/x/demo-proj\",\"requestId\":\"r$2\",\"message\":{\"id\":\"m$2\",\"model\":\"claude-sonnet-5-5\",\"stop_reason\":\"$3\",\"usage\":{\"input_tokens\":0,\"output_tokens\":$4}}}"
+}
+{ line 300 1 end_turn 100000      # turn 1: $1.00 (sonnet-5-5 output $10/MTok)
+  line 60 2 tool_use 100000       # turn 2 starts 60 s ago
+  line 5 3 end_turn 200000        # ...and ends: turn 2 = $3.00
+} > $D/projects/p/s1.jsonl
+
+out=$(TW_DIR=$D $BIN --dump 2>/dev/null)
+echo "$out" | grep -q "today \$4.00" || { echo "FAIL cost: $out"; exit 1; }
+echo "$out" | grep -q "live demo-proj \$4.00 .* active true done true turn \$3.00 [56][0-9]s" || { echo "FAIL live: $(echo $out | grep live)"; exit 1; }
+
+echo '{"model":"opus","hooks":{"Stop":[{"matcher":"","hooks":[{"type":"command","command":"say hi"}]}]}}' > $D/settings.json
+TW_DIR=$D $BIN --hook on >/dev/null
+grep -q 'tokenwatch://attention' $D/settings.json || { echo "FAIL hook on"; exit 1; }
+grep -q '"say hi"' $D/settings.json && grep -q '"opus"' $D/settings.json || { echo "FAIL hook kept other settings"; exit 1; }
+[ -f $D/settings.json.tokenwatch.bak ] || { echo "FAIL backup"; exit 1; }
+TW_DIR=$D $BIN --hook on >/dev/null
+[ $(grep -c 'tokenwatch://attention' $D/settings.json) = 1 ] || { echo "FAIL hook duplicated"; exit 1; }
+TW_DIR=$D $BIN --hook off >/dev/null
+grep -q 'tokenwatch' $D/settings.json && { echo "FAIL hook off"; exit 1; }
+grep -q '"say hi"' $D/settings.json || { echo "FAIL hook off removed others"; exit 1; }
+echo "ok"

@@ -1,5 +1,9 @@
+import AppIntents
 import Charts
+import CryptoKit
 import ImageIO
+import ServiceManagement
+import UserNotifications
 import Foundation
 import SwiftUI
 
@@ -41,10 +45,33 @@ struct Day: Identifiable {
 }
 
 struct Usage {
-    var today = 0.0, week = 0.0, month = 0.0
+    var today = 0.0, week = 0.0, month = 0.0, weekTokens = 0.0
     var days: [Day] = []
     var projects: [Row] = []
     var models: [Row] = []
+    var weekProjects: [Row] = []
+    var weekModels: [Row] = []
+}
+
+/// The Claude Code session written to most recently (subagents included).
+struct Live: Equatable {
+    let session: String // log path without extension; subagent logs share it
+    let project: String
+    let cost: Double
+    let started: Date
+    let active: Bool    // written in the last 20 s: an agent is working right now
+    let done: Bool      // newest main-thread reply ended the turn (stop_reason end_turn)
+    let turnStart: Date // first reply of the current turn
+    let turnCost: Double
+    let last: Date      // newest write, used to clear "Claude needs you" once work resumes
+}
+
+/// One-line island strip that drops out of the notch for a few seconds.
+struct Peek: Equatable {
+    let id = UUID()
+    let icon: String
+    let text: String
+    let tint: [Color]
 }
 
 struct Entry {
@@ -53,6 +80,7 @@ struct Entry {
     let model: String
     let cost: Double
     let tokens: Double
+    var stop: String? = nil // "end_turn" on the reply that finishes a turn, "tool_use" mid-turn
 }
 
 // MARK: - Helpers
@@ -85,12 +113,15 @@ func sh(_ args: [String]) -> String? {
 struct JFile {
     let url: URL
     let mtime: Date
+    let size: UInt64
 }
 
 func jsonlFiles(_ root: URL) -> [JFile] {
-    guard let en = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.contentModificationDateKey]) else { return [] }
+    let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
+    guard let en = FileManager.default.enumerator(at: root, includingPropertiesForKeys: Array(keys)) else { return [] }
     return en.compactMap { $0 as? URL }.filter { $0.pathExtension == "jsonl" }.map {
-        JFile(url: $0, mtime: (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast)
+        let v = try? $0.resourceValues(forKeys: keys)
+        return JFile(url: $0, mtime: v?.contentModificationDate ?? .distantPast, size: UInt64(v?.fileSize ?? 0))
     }
 }
 
@@ -98,6 +129,86 @@ func project(_ cwd: String?) -> String {
     guard let cwd, !cwd.isEmpty else { return "?" }
     return URL(fileURLWithPath: cwd).lastPathComponent
 }
+
+// MARK: - Language
+
+/// "system" | "en" | "bs". System means Bosnian on a Bosnian Mac, English everywhere else.
+var lang: String {
+    let s = UserDefaults.standard.string(forKey: "language") ?? "system"
+    if s != "system" { return s }
+    return Locale.preferredLanguages.first?.lowercased().hasPrefix("bs") == true ? "bs" : "en"
+}
+
+/// UI text: the English source string is the key. Missing Bosnian entries fall back to English.
+func L(_ s: String) -> String { lang == "bs" ? bs[s] ?? s : s }
+func L(_ s: String, _ args: CVarArg...) -> String { String(format: L(s), arguments: args) }
+var uiLocale: Locale { Locale(identifier: lang == "bs" ? "bs_BA" : "en_GB") }
+
+let bs: [String: String] = [
+    // time
+    "just now": "upravo", "%d min ago": "prije %d min", "%d h ago": "prije %d h", "%d d ago": "prije %d d",
+    "offline": "offline",
+    // limits
+    "No Claude Code login found in Keychain": "Nema Claude Code prijave u Keychainu",
+    "Token expired, open Claude Code (%@) once": "Token istekao, otvori Claude Code (%@)",
+    "HTTP error %d": "HTTP greška %d", "Extra usage spent: %@": "Dodatna potrošnja: %@",
+    "SYNCING": "UČITAVA", "WEEK": "SEDMICA", "5H": "5H",
+    "reset": "resetovano", "resets %@": "reset %@", "resets in %@": "reset za %@",
+    "pace: warming up": "tempo: tek počinje", "limit hit %@": "limit pun %@", "~%d%% by reset": "~%d%% do reseta",
+    // panel
+    "API VALUE · TODAY": "API IZNOS · DANAS", "SCANNING LOGS": "ČITAM LOGOVE", "LAST 14 DAYS": "ZADNJIH 14 DANA",
+    "PROJECTS · 30D": "PROJEKTI · 30D", "MODELS · 30D": "MODELI · 30D", "all": "svi",
+    "LIVE": "UŽIVO", "LAST SESSION": "ZADNJA SESIJA",
+    "Refresh now": "Osvježi", "Save weekly recap PNG to Downloads": "Spremi sedmični pregled (PNG) u Downloads",
+    "Settings": "Postavke", "Back to dashboard": "Nazad na pregled", "Quit TokenWatch": "Zatvori TokenWatch",
+    // compact settings
+    "SETTINGS": "POSTAVKE", "APPEARANCE": "TEMA", "SHOW IN": "PRIKAŽI U", "CURRENCY": "VALUTA", "LANGUAGE": "JEZIK",
+    "ALERTS": "UPOZORENJA", "LAUNCH AT LOGIN": "POKRENI PRI PRIJAVI",
+    "system": "sistem", "light": "svijetla", "dark": "tamna", "notch": "notch", "menu bar": "traka menija", "on": "da", "off": "ne",
+    "fetching rates…": "preuzimam kurs…",
+    "Not in the menu bar? Allow TokenWatch in System Settings › Menu Bar ↗": "Nema ga u traci? Dozvoli TokenWatch u System Settings › Menu Bar ↗",
+    // settings window
+    "Claude limits and spend, living in your notch": "Claude limiti i potrošnja, u tvom notchu",
+    "LOOK": "PRIKAZ", "Appearance": "Tema", "Follows macOS unless you pick one": "Prati macOS dok ne izabereš drugo",
+    "System": "Sistem", "Light": "Svijetla", "Dark": "Tamna",
+    "Language": "Jezik", "English": "English", "Bosanski": "Bosanski",
+    "Show in": "Prikaži u", "Notch": "Notch", "Menu bar": "Traka menija",
+    "Menu bar icon, panel opens on click": "Ikona u traci menija, panel na klik",
+    "Island around the notch, opens on hover": "Island oko notcha, otvara se na hover",
+    "Not showing? Allow TokenWatch in System Settings › Menu Bar": "Ne vidi se? Dozvoli TokenWatch u System Settings › Menu Bar",
+    "MONEY": "NOVAC", "Currency": "Valuta", "List API prices, no exchange rates fetched": "API cjenovnik, kurs se ne preuzima",
+    "Fetching today's rates…": "Preuzimam današnji kurs…",
+    "SYSTEM": "SISTEM", "Limit alerts": "Upozorenja o limitu", "Notify at 80% and 95%": "Obavijest na 80% i 95%",
+    "Blocked by macOS, allow in System Settings ↗": "macOS blokira, dozvoli u System Settings ↗",
+    "Launch at login": "Pokreni pri prijavi", "Start quietly, no window": "Tiho, bez prozora",
+    "Allow TokenWatch in System Settings › Login Items": "Dozvoli TokenWatch u System Settings › Login Items",
+    "No accounts, no telemetry. Your data stays on this Mac.": "Bez naloga, bez telemetrije. Podaci ostaju na ovom Macu.",
+    "Quit": "Izađi",
+    // currency picker
+    "BASE": "OSNOVNE", "BALKAN": "BALKAN", "EUROPE": "EVROPA",
+    "Dollar": "Dolar", "Mark": "Marka", "Forint": "Forinta", "Leu": "Lej", "Koruna": "Kruna", "Złoty": "Zlot",
+    "Franc": "Franak", "Pound": "Funta", "Krona": "Kruna", "Krone": "Kruna",
+    "ECB reference rates · BAM pegged to EUR · RSD, MKD, ALL: open.er-api.com": "ECB referentni kurs · BAM vezan za EUR · RSD, MKD, ALL: open.er-api.com",
+    // recap
+    "WEEKLY RECAP": "SEDMIČNI PREGLED", "API VALUE · 7 DAYS": "API IZNOS · 7 DANA",
+    "%@%.0f%% vs last week": "%@%.0f%% od prošle sedmice", "TOP PROJECTS": "TOP PROJEKTI", "THE WEEK": "SEDMICA",
+    "STREAK": "NIZ", "ACTIVE DAYS": "AKTIVNI DANI", "TOKENS": "TOKENI", "TOP MODEL": "TOP MODEL",
+    "%d day": "%d dan", "%d days": "%d dana",
+    // notifications
+    "Session limit": "Limit sesije", "Weekly limit": "Sedmični limit", "%@ at %d%%": "%@ na %d%%",
+    "Resets %@": "Reset %@", "Resets in %@": "Reset za %@", "At this pace the limit is hit %@": "Ovim tempom limit je pun %@",
+    // siri
+    "Session %d%%, resets in %@": "Sesija %d%%, reset za %@", "weekly %d%%, resets %@": "sedmično %d%%, reset %@",
+    "at this pace the limit is hit %@": "ovim tempom limit je pun %@", "no data": "nema podataka",
+    // peeks + hooks + privacy
+    "Claude needs you · %@": "Claude te treba · %@", "Done · %@ · %@ · %@": "Gotovo · %@ · %@ · %@",
+    "%@ reset · fresh %d%%": "%@ resetovan · %d%%", "NEEDS YOU": "TREBA TE",
+    "Ping when Claude needs you": "Javi kad Claude treba tebe",
+    "Adds a Notification hook to Claude Code": "Dodaje Notification hook u Claude Code",
+    "Hook installed in %d profile(s)": "Hook instaliran u %d profil(a)",
+    "Hide from screen sharing": "Sakrij pri dijeljenju ekrana",
+    "You see it, Teams, Zoom and recordings don't": "Ti ga vidiš, Teams, Zoom i snimci ne",
+]
 
 func dur(_ d: Date) -> String {
     let m = max(0, Int(d.timeIntervalSinceNow / 60))
@@ -107,20 +218,69 @@ func dur(_ d: Date) -> String {
 
 func ago(_ d: Date) -> String {
     let m = Int(-d.timeIntervalSinceNow / 60)
-    if m < 1 { return "just now" }
-    if m < 60 { return "\(m) min ago" }
-    if m < 1440 { return "\(m / 60) h ago" }
-    return "\(m / 1440) d ago"
+    if m < 1 { return L("just now") }
+    if m < 60 { return L("%d min ago", m) }
+    if m < 1440 { return L("%d h ago", m / 60) }
+    return L("%d d ago", m / 1440)
 }
 
 func clock(_ d: Date) -> String {
     let f = DateFormatter()
-    f.locale = Locale(identifier: "en_GB")
+    f.locale = uiLocale
     f.dateFormat = Calendar.current.isDateInToday(d) ? "HH:mm" : "EEE HH:mm"
     return f.string(from: d)
 }
 
-func money(_ v: Double) -> String { String(format: v >= 100 ? "$%.0f" : "$%.2f", v) }
+// MARK: - Currency
+
+/// Offered in Settings, grouped as the picker shows them. HRK and BGN are gone (both use the euro now).
+let currencyGroups: [(String, [(code: String, flag: String, name: String)])] = [
+    ("BASE", [("USD", "🇺🇸", "Dollar"), ("EUR", "🇪🇺", "Euro")]),
+    ("BALKAN", [("BAM", "🇧🇦", "Mark"), ("RSD", "🇷🇸", "Dinar"), ("MKD", "🇲🇰", "Denar"), ("ALL", "🇦🇱", "Lek")]),
+    ("EUROPE", [("HUF", "🇭🇺", "Forint"), ("RON", "🇷🇴", "Leu"), ("CZK", "🇨🇿", "Koruna"), ("PLN", "🇵🇱", "Złoty"),
+                ("CHF", "🇨🇭", "Franc"), ("GBP", "🇬🇧", "Pound"), ("SEK", "🇸🇪", "Krona"), ("NOK", "🇳🇴", "Krone"),
+                ("DKK", "🇩🇰", "Krone"), ("TRY", "🇹🇷", "Lira")]),
+]
+let currencies = currencyGroups.flatMap { $0.1.map(\.code) }
+func flag(_ code: String) -> String { currencyGroups.flatMap(\.1).first { $0.code == code }?.flag ?? "" }
+let symbols = ["USD": "$", "EUR": "€", "GBP": "£"]
+
+/// Units of each currency per 1 EUR, and the ECB reference day they come from.
+struct FX: Codable {
+    let day: String
+    let perEUR: [String: Double]
+}
+
+/// ECB daily reference rates (eurofxref), BAM from its legal euro peg, and RSD/MKD/ALL, which the ECB does not
+/// publish, from open.er-api.com. Called only when a non-USD currency is selected.
+func fetchFX() async -> FX? {
+    guard let (d, _) = try? await URLSession.shared.data(from: URL(string: "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml")!) else { return nil }
+    let xml = String(decoding: d, as: UTF8.self)
+    var rates = ["EUR": 1.0, "BAM": 1.95583]
+    for part in xml.components(separatedBy: "currency='").dropFirst() {
+        if let r = part.components(separatedBy: "rate='").dropFirst().first, let v = Double(r.prefix { $0 != "'" }) {
+            rates[String(part.prefix(3))] = v
+        }
+    }
+    if let (d2, _) = try? await URLSession.shared.data(from: URL(string: "https://open.er-api.com/v6/latest/EUR")!),
+       let j = try? JSONSerialization.jsonObject(with: d2) as? [String: Any], let r = j["rates"] as? [String: Double] {
+        for c in ["RSD", "MKD", "ALL"] { rates[c] = r[c] }
+    }
+    guard rates["USD"] != nil else { return nil }
+    let day = xml.components(separatedBy: "time='").dropFirst().first.map { String($0.prefix(10)) } ?? ""
+    return FX(day: day, perEUR: rates)
+}
+
+/// Display currency and multiplier from USD; set by Store on the main thread, read by money().
+var fxCode = "USD", fxMul = 1.0
+
+/// Log costs are USD list prices; shown in the selected currency at today's reference rate.
+// ponytail: one rate for all days, not each day's historical rate; fine for a dashboard, wrong for accounting
+func money(_ usd: Double) -> String {
+    let v = usd * fxMul, n = v >= 10_000 ? String(format: "%.1fk", v / 1000) : String(format: v >= 100 ? "%.0f" : "%.2f", v)
+    if let s = symbols[fxCode] { return s + n }
+    return "\(n) \(fxCode == "BAM" ? "KM" : fxCode)"
+}
 
 func toks(_ v: Double) -> String {
     v >= 1e9 ? String(format: "%.1fB", v / 1e9) : v >= 1e6 ? String(format: "%.1fM", v / 1e6) : String(format: "%.0fk", v / 1e3)
@@ -139,18 +299,72 @@ let prices: [(String, Double, Double, Double)] = [
     ("haiku-5-5", 0.10, 0.50, 0.01), ("haiku-4", 1, 5, 0.10),
 ]
 
+// MARK: - Accounts
+
+/// One Claude Code login. Claude Code keeps each token fresh; TokenWatch only reads it.
+struct Account: Identifiable {
+    let id: String   // keychain service
+    let name: String // "main" for ~/.claude, else the dir suffix ("work" for ~/.claude-work)
+    let plan: String // "team", "max", ... from oauthAccount.organizationType; never the email
+    let dir: URL?    // config dir with projects/; nil when only the keychain item was found
+}
+
+let defaultService = "Claude Code-credentials"
+
+/// Same rule as Claude Code: with CLAUDE_CONFIG_DIR set, the service gets "-" + sha256(dir)[0:8].
+func serviceFor(_ dir: URL) -> String {
+    let h = SHA256.hash(data: Data(dir.path.precomposedStringWithCanonicalMapping.utf8)).map { String(format: "%02x", $0) }.joined()
+    return "\(defaultService)-\(h.prefix(8))"
+}
+
+func plan(_ claudeJson: URL) -> String {
+    guard let d = try? Data(contentsOf: claudeJson),
+          let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+          let o = j["oauthAccount"] as? [String: Any],
+          let t = o["organizationType"] as? String else { return "" }
+    return t.replacingOccurrences(of: "claude_", with: "")
+}
+
+/// Every Claude Code login in the keychain, matched to its config dir in ~ (dirs holding a .claude.json).
+// ponytail: only scans ~ one level deep for config dirs; unmatched logins still show limits, just no cost
+func discoverAccounts() -> [Account] {
+    let marker = "\"svce\"<blob>=\""
+    let services = Set((sh(["/usr/bin/security", "dump-keychain"]) ?? "").split(separator: "\n").compactMap { l -> String? in
+        guard let r = l.range(of: marker) else { return nil }
+        let v = String(l[r.upperBound...].prefix { $0 != "\"" })
+        return v == defaultService || v.hasPrefix(defaultService + "-") ? v : nil
+    })
+    let fm = FileManager.default
+    var dirs: [String: URL] = [:]
+    for n in (try? fm.contentsOfDirectory(atPath: home.path)) ?? [] {
+        let d = home.appendingPathComponent(n)
+        if fm.fileExists(atPath: d.appendingPathComponent(".claude.json").path) { dirs[serviceFor(d)] = d }
+    }
+    var out: [Account] = []
+    if services.contains(defaultService) || services.isEmpty {
+        out.append(Account(id: defaultService, name: "main", plan: plan(home.appendingPathComponent(".claude.json")),
+                           dir: home.appendingPathComponent(".claude")))
+    }
+    for svc in services.sorted() where svc != defaultService {
+        let d = dirs[svc]
+        let name = d.map { $0.lastPathComponent.replacingOccurrences(of: ".claude-", with: "").trimmingCharacters(in: CharacterSet(charactersIn: ".")) }
+        out.append(Account(id: svc, name: name ?? String(svc.suffix(8)), plan: d.map { plan($0.appendingPathComponent(".claude.json")) } ?? "", dir: d))
+    }
+    return out
+}
+
 // MARK: - Live limits
 
-func claudeToken() -> String? {
-    guard let s = sh(["/usr/bin/security", "find-generic-password", "-s", "Claude Code-credentials", "-w"]),
+func claudeToken(_ service: String) -> String? {
+    guard let s = sh(["/usr/bin/security", "find-generic-password", "-s", service, "-w"]),
           let j = try? JSONSerialization.jsonObject(with: Data(s.utf8)) as? [String: Any],
           let o = j["claudeAiOauth"] as? [String: Any] else { return nil }
     return o["accessToken"] as? String
 }
 
-func fetchClaude() async -> Provider {
+func fetchClaude(_ a: Account) async -> Provider {
     var p = Provider(name: "Claude", short: "C", limits: [])
-    guard let tok = claudeToken() else { p.note = "No Claude Code login found in Keychain"; return p }
+    guard let tok = claudeToken(a.id) else { p.note = L("No Claude Code login found in Keychain"); return p }
     var req = URLRequest(url: URL(string: "https://api.anthropic.com/api/oauth/usage")!, timeoutInterval: 15)
     req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
     req.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
@@ -158,7 +372,7 @@ func fetchClaude() async -> Provider {
         let (data, resp) = try await URLSession.shared.data(for: req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard code == 200, let j = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            p.note = code == 401 ? "Token expired, open Claude Code" : "HTTP error \(code)"
+            p.note = code == 401 ? L("Token expired, open Claude Code (%@) once", a.name) : L("HTTP error %d", code)
             return p
         }
         let keys = [("five_hour", "Session (5h)", 300.0), ("seven_day", "Weekly", 10080.0),
@@ -171,7 +385,7 @@ func fetchClaude() async -> Provider {
         }
         if let e = j["extra_usage"] as? [String: Any], e["is_enabled"] as? Bool == true,
            let used = (e["used_credits"] as? NSNumber)?.doubleValue {
-            p.note = "Extra usage spent: \(used)"
+            p.note = L("Extra usage spent: %@", "\(used)")
         }
         p.updated = Date()
     } catch {
@@ -182,12 +396,28 @@ func fetchClaude() async -> Provider {
 
 // MARK: - Local log scanner
 
-final class LogScanner {
-    private var claudeCache: [String: (Date, [String: Entry])] = [:]
+actor LogScanner {
+    private var cache: [String: (off: UInt64, entries: [String: Entry])] = [:]
     private let needle = Data("\"usage\"".utf8)
 
-    func parseClaude(_ url: URL) -> [String: Entry] {
-        guard let data = try? Data(contentsOf: url) else { return [:] }
+    /// Reads only the bytes appended since the last call; a file that shrank is re-read from the start.
+    func entries(_ f: JFile) -> [String: Entry] {
+        var c = cache[f.url.path] ?? (0, [:])
+        if f.size < c.off { c = (0, [:]) }
+        if f.size > c.off, let h = try? FileHandle(forReadingFrom: f.url) {
+            defer { try? h.close() }
+            try? h.seek(toOffset: c.off)
+            let data = (try? h.readToEnd()) ?? Data()
+            if let nl = data.lastIndex(of: UInt8(ascii: "\n")) { // half-written last line waits for the next pass
+                c.entries.merge(parseClaude(data[data.startIndex..<nl])) { _, new in new }
+                c.off += UInt64(nl - data.startIndex + 1)
+            }
+        }
+        cache[f.url.path] = c
+        return c.entries
+    }
+
+    func parseClaude(_ data: Data) -> [String: Entry] {
         var out: [String: Entry] = [:]
         for line in data.split(separator: UInt8(ascii: "\n")) where line.range(of: needle) != nil {
             guard let j = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
@@ -207,32 +437,66 @@ final class LogScanner {
             }
             let key = "\(msg["id"] as? String ?? UUID().uuidString)|\(j["requestId"] as? String ?? "")"
             out[key] = Entry(ts: ts, project: project(j["cwd"] as? String), model: model, cost: cost,
-                             tokens: inp + out_ + read + w5 + w1)
+                             tokens: inp + out_ + read + w5 + w1, stop: msg["stop_reason"] as? String)
         }
         return out
     }
 
-    func scan() -> Usage {
+    /// Usage per account id, plus "all" for every account combined.
+    func scan(_ accounts: [Account]) -> [String: Usage] {
+        let cutoff = Date().addingTimeInterval(-30 * 86400)
+        var out: [String: Usage] = [:], all: [String: Entry] = [:], seen = Set<String>()
+        for a in accounts {
+            var mine: [String: Entry] = [:]
+            for f in a.dir.map({ jsonlFiles($0.appendingPathComponent("projects")) }) ?? [] where f.mtime > cutoff {
+                seen.insert(f.url.path)
+                mine.merge(entries(f)) { _, new in new }
+            }
+            out[a.id] = aggregate(mine)
+            all.merge(mine) { _, new in new }
+        }
+        cache = cache.filter { seen.contains($0.key) }
+        out["all"] = aggregate(all)
+        return out
+    }
+
+    /// Latest session across accounts if it was written in the last 2 min. Subagent logs live in
+    /// `<session>/subagents/*.jsonl` next to `<session>.jsonl`, so both are summed under one key.
+    func live(_ accounts: [Account]) -> Live? {
+        func key(_ u: URL) -> String {
+            let p = u.path
+            if let r = p.range(of: "/subagents/") { return String(p[..<r.lowerBound]) }
+            return String(p.dropLast(6)) // ".jsonl"
+        }
+        let files = accounts.compactMap(\.dir).flatMap { jsonlFiles($0.appendingPathComponent("projects")) }
+        guard let newest = files.max(by: { $0.mtime < $1.mtime }), -newest.mtime.timeIntervalSinceNow < 120 else { return nil }
+        let k = key(newest.url)
+        let mine = files.filter { key($0.url) == k }
+        let e = mine.flatMap { entries($0).values }
+        guard let start = e.map(\.ts).min() else { return nil }
+        let first = e.filter { !$0.project.isEmpty }.min { $0.ts < $1.ts }
+        // turn boundaries come from the main thread only; subagents end their own turns mid-task
+        let thread = mine.filter { !$0.url.path.contains("/subagents/") }.flatMap { entries($0).values }.sorted { $0.ts < $1.ts }
+        let done = thread.last?.stop == "end_turn"
+        let prevEnd = thread.dropLast().last { $0.stop == "end_turn" }?.ts ?? .distantPast
+        let turnStart = thread.first { $0.ts > prevEnd }?.ts ?? start
+        return Live(session: k, project: first?.project ?? "?", cost: e.reduce(0) { $0 + $1.cost }, started: start,
+                    active: -newest.mtime.timeIntervalSinceNow < 20, done: done, turnStart: turnStart,
+                    turnCost: e.filter { $0.ts >= turnStart }.reduce(0) { $0 + $1.cost }, last: newest.mtime)
+    }
+
+    func aggregate(_ all: [String: Entry]) -> Usage {
         let now = Date(), cutoff = now.addingTimeInterval(-30 * 86400), week = now.addingTimeInterval(-7 * 86400)
         let cal = Calendar.current, today = cal.startOfDay(for: now)
-
-        var all: [String: Entry] = [:], seen = Set<String>()
-        for f in jsonlFiles(home.appendingPathComponent(".claude/projects")) where f.mtime > cutoff {
-            let path = f.url.path
-            if claudeCache[path]?.0 != f.mtime { claudeCache[path] = (f.mtime, parseClaude(f.url)) }
-            seen.insert(path)
-            all.merge(claudeCache[path]!.1) { _, new in new }
-        }
-        claudeCache = claudeCache.filter { seen.contains($0.key) }
-
         var u = Usage()
         var proj: [String: Double] = [:], mod: [String: Double] = [:], byDay: [Date: Double] = [:]
+        var wproj: [String: Double] = [:], wmod: [String: Double] = [:]
         for e in all.values where e.ts > cutoff {
             u.month += e.cost
             byDay[cal.startOfDay(for: e.ts), default: 0] += e.cost
             proj[e.project, default: 0] += e.cost
             mod[e.model, default: 0] += e.cost
-            if e.ts > week { u.week += e.cost }
+            if e.ts > week { u.week += e.cost; u.weekTokens += e.tokens; wproj[e.project, default: 0] += e.cost; wmod[e.model, default: 0] += e.cost }
             if e.ts > today { u.today += e.cost }
         }
         u.days = (0..<14).reversed().map { i in
@@ -241,8 +505,141 @@ final class LogScanner {
         }
         u.projects = proj.map { Row(id: $0.key, value: $0.value) }.sorted { $0.value > $1.value }
         u.models = mod.map { Row(id: $0.key.replacingOccurrences(of: "claude-", with: ""), value: $0.value) }.sorted { $0.value > $1.value }
+        u.weekProjects = wproj.map { Row(id: $0.key, value: $0.value) }.sorted { $0.value > $1.value }
+        u.weekModels = wmod.map { Row(id: $0.key.replacingOccurrences(of: "claude-", with: ""), value: $0.value) }.sorted { $0.value > $1.value }
 
         return u
+    }
+}
+
+// MARK: - Alerts
+
+final class AlertPresenter: NSObject, UNUserNotificationCenterDelegate {
+    func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .sound] }
+}
+
+/// One notification per limit window at 80%, one more at 95%. Fired keys survive restarts.
+@MainActor
+enum Alerts {
+    static let presenter = AlertPresenter()
+    // a bare `swift build` binary has no bundle, and UNUserNotificationCenter traps without one
+    static var available: Bool { Bundle.main.bundleIdentifier != nil }
+
+    static func setUp() {
+        guard available, UserDefaults.standard.object(forKey: "alerts") as? Bool ?? true else { return }
+        UNUserNotificationCenter.current().delegate = presenter
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+
+    /// True when the user (or a dismissed first prompt) turned TokenWatch off in System Settings › Notifications.
+    nonisolated static func blocked() async -> Bool {
+        guard Bundle.main.bundleIdentifier != nil else { return false }
+        return await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .denied
+    }
+
+    static func check(_ a: Account, _ p: Provider, multi: Bool) {
+        guard available, UserDefaults.standard.object(forKey: "alerts") as? Bool ?? true else { return }
+        let d = UserDefaults.standard, now = Date().timeIntervalSince1970
+        var fired = Set(d.stringArray(forKey: "alertsFired") ?? [])
+        for l in p.limits where l.name == "Session (5h)" || l.name == "Weekly" {
+            guard let th = [95.0, 80.0].first(where: { l.effective >= $0 }) else { continue }
+            let window = "\(a.id)|\(l.name)|\(Int(l.resetsAt.timeIntervalSince1970 / 3600))" // hour bucket absorbs resets_at jitter
+            guard !fired.contains("\(window)|\(Int(th))") else { continue }
+            for t in [80, 95] where Double(t) <= th { fired.insert("\(window)|\(t)") } // a jump straight to 95 skips the 80 alert
+            post(a, l, th, multi)
+        }
+        // drop windows that ended more than a week ago
+        d.set(fired.filter { k in Double(k.split(separator: "|").dropLast().last ?? "").map { $0 * 3600 > now - 7 * 86400 } ?? false }.sorted(), forKey: "alertsFired")
+    }
+
+    static func post(_ a: Account, _ l: Limit, _ th: Double, _ multi: Bool) {
+        let c = UNMutableNotificationContent()
+        let weekly = l.windowMin > 300
+        c.title = L("%@ at %d%%", L(weekly ? "Weekly limit" : "Session limit"), Int(l.effective.rounded())) + (multi ? " · \(a.name)" : "")
+        c.body = weekly ? L("Resets %@", clock(l.resetsAt)) : L("Resets in %@", dur(l.resetsAt))
+        if let hit = l.hitDate { c.body += " · " + L("At this pace the limit is hit %@", clock(hit)) }
+        if th >= 95 { c.sound = .default }
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: c, trigger: nil))
+    }
+}
+
+// MARK: - Claude Code hook
+
+let hookCommand = #"open -g "tokenwatch://attention?project=$(basename "$CLAUDE_PROJECT_DIR")""#
+
+func settingsFile(_ a: Account) -> URL? { a.dir?.appendingPathComponent("settings.json") }
+
+func hookInstalled(_ a: Account) -> Bool {
+    guard let f = settingsFile(a), let s = try? String(contentsOf: f, encoding: .utf8) else { return false }
+    return s.contains("tokenwatch://attention")
+}
+
+/// Adds or removes our Notification hook in a profile's settings.json, keeping everything else.
+/// The first edit leaves settings.json.tokenwatch.bak next to it. Returns an error message on failure.
+func setHook(_ a: Account, _ on: Bool) -> String? {
+    guard let f = settingsFile(a) else { return nil }
+    let fm = FileManager.default
+    var root: [String: Any] = [:]
+    if let d = try? Data(contentsOf: f) {
+        guard let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return "\(f.path): not valid JSON, left untouched" }
+        root = j
+        let bak = f.appendingPathExtension("tokenwatch.bak")
+        if !fm.fileExists(atPath: bak.path) { try? fm.copyItem(at: f, to: bak) }
+    }
+    var hooks = root["hooks"] as? [String: Any] ?? [:]
+    var groups = (hooks["Notification"] as? [[String: Any]] ?? []).filter { g in
+        !((g["hooks"] as? [[String: Any]])?.contains { ($0["command"] as? String)?.contains("tokenwatch://") == true } ?? false)
+    }
+    if on { groups.append(["matcher": "", "hooks": [["type": "command", "command": hookCommand]]]) }
+    hooks["Notification"] = groups.isEmpty ? nil : groups
+    root["hooks"] = hooks.isEmpty ? nil : hooks
+    guard let out = try? JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) else { return "Could not encode settings" }
+    do { try out.write(to: f, options: .atomic) } catch { return error.localizedDescription }
+    return nil
+}
+
+// MARK: - Shortcuts / Siri / Spotlight
+
+/// Plain-sentence summary for Siri and Shortcuts. Uses the running app's numbers when fresh, else fetches.
+@MainActor
+func limitsSummary() async -> String {
+    let accounts = discoverAccounts()
+    var lines: [String] = []
+    for a in accounts {
+        var p = appDelegate?.store.providers[a.id]
+        if p?.updated.map({ -$0.timeIntervalSinceNow < 120 }) != true { p = await fetchClaude(a) }
+        let s = p?.limits.first { $0.name == "Session (5h)" }, w = p?.limits.first { $0.name == "Weekly" }
+        var parts: [String] = []
+        if let s { parts.append(L("Session %d%%, resets in %@", Int(s.effective.rounded()), dur(s.resetsAt))) }
+        if let w {
+            parts.append(L("weekly %d%%, resets %@", Int(w.effective.rounded()), clock(w.resetsAt)))
+            if let hit = w.hitDate { parts.append(L("at this pace the limit is hit %@", clock(hit))) }
+        }
+        if parts.isEmpty { parts.append(p?.note ?? L("no data")) }
+        lines.append((accounts.count > 1 ? "\(a.name): " : "") + parts.joined(separator: "; ") + ".")
+    }
+    return lines.joined(separator: "\n")
+}
+
+struct ClaudeLimitsIntent: AppIntent {
+    static let title: LocalizedStringResource = "Claude Limits"
+    static let description = IntentDescription("How much of your Claude session and weekly limits is left.")
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
+        let text = await limitsSummary()
+        return .result(value: text, dialog: IntentDialog(stringLiteral: text))
+    }
+}
+
+/// Siri phrases and the Spotlight / Shortcuts tile; needs Metadata.appintents, which build.sh generates.
+struct TokenWatchShortcuts: AppShortcutsProvider {
+    static var appShortcuts: [AppShortcut] {
+        AppShortcut(intent: ClaudeLimitsIntent(), phrases: [
+            "How much Claude is left in \(.applicationName)",
+            "Claude limits in \(.applicationName)",
+            "\(.applicationName) limits",
+        ], shortTitle: "Claude Limits", systemImageName: "gauge.with.needle")
     }
 }
 
@@ -250,24 +647,69 @@ final class LogScanner {
 
 @MainActor
 final class Store: ObservableObject {
-    @Published var providers: [Provider] = []
-    @Published var usage = Usage()
+    @Published var accounts: [Account] = []
+    @Published var providers: [String: Provider] = [:] // by account id
+    @Published var usages: [String: Usage] = [:]       // by account id, "all" combined
     @Published var scanning = true
+    @Published var live: Live?
+    @Published var fx: FX? = UserDefaults.standard.data(forKey: "fx").flatMap { try? JSONDecoder().decode(FX.self, from: $0) }
     private let scanner = LogScanner()
 
+    var currency: String { UserDefaults.standard.string(forKey: "currency") ?? "USD" }
+
+    /// Falls back to USD until rates for the chosen currency have arrived.
+    func applyCurrency() {
+        let c = currency
+        if c != "USD", let r = fx?.perEUR, let to = r[c], let usd = r["USD"] { fxCode = c; fxMul = to / usd } else { fxCode = "USD"; fxMul = 1 }
+        objectWillChange.send()
+    }
+
+    /// Notes from the last fetch keep their old language until the next one; views redraw now.
+    func languageChanged() { objectWillChange.send() }
+
+    func setCurrency(_ c: String) {
+        UserDefaults.standard.set(c, forKey: "currency")
+        applyCurrency()
+        if c != "USD" { Task { await refreshFX() } }
+    }
+
+    func refreshFX() async {
+        guard currency != "USD", let f = await fetchFX() else { return }
+        fx = f
+        UserDefaults.standard.set(try? JSONEncoder().encode(f), forKey: "fx")
+        applyCurrency()
+    }
+
+    func limits(_ id: String?) -> [Limit] { id.flatMap { providers[$0]?.limits } ?? [] }
+    func risk(_ id: String) -> Double { limits(id).map(sev).max() ?? 0 }
+    /// Account the collapsed wings show: highest risk wins, first account on ties.
+    var worst: Account? { accounts.max { risk($0.id) < risk($1.id) || (risk($0.id) == risk($1.id) && $0.id > $1.id) } }
+
     init() {
+        applyCurrency()
+        // ECB publishes once a day around 16:00 CET; 6 h keeps it current without polling
+        Task { while true { await refreshFX(); try? await Task.sleep(for: .seconds(6 * 3600)) } }
         if CommandLine.arguments.contains("--demo") { loadDemo(); return }
+        accounts = discoverAccounts()
         Task { while true { await refreshLimits(); try? await Task.sleep(for: .seconds(60)) } }
-        Task { while true { await refreshUsage(); try? await Task.sleep(for: .seconds(300)) } }
+        // incremental reads make frequent passes cheap (~200 files: a few ms when nothing changed)
+        Task { while true { await refreshUsage(); try? await Task.sleep(for: .seconds(60)) } }
+        Task { while true { await refreshLive(); try? await Task.sleep(for: .seconds(3)) } }
     }
 
     /// Fake but plausible data for screenshots (`--demo`).
     func loadDemo() {
         let now = Date()
-        providers = [Provider(name: "Claude", short: "C", limits: [
+        accounts = [Account(id: "demo-main", name: "main", plan: "max", dir: nil),
+                    Account(id: "demo-work", name: "work", plan: "team", dir: nil)]
+        providers["demo-main"] = Provider(name: "Claude", short: "C", limits: [
             Limit(name: "Session (5h)", used: 42, resetsAt: now.addingTimeInterval(130 * 60), windowMin: 300),
             Limit(name: "Weekly", used: 78, resetsAt: now.addingTimeInterval(2.2 * 86400), windowMin: 10080),
-        ], updated: now)]
+        ], updated: now)
+        providers["demo-work"] = Provider(name: "Claude", short: "C", limits: [
+            Limit(name: "Session (5h)", used: 12, resetsAt: now.addingTimeInterval(200 * 60), windowMin: 300),
+            Limit(name: "Weekly", used: 31, resetsAt: now.addingTimeInterval(4.5 * 86400), windowMin: 10080),
+        ], updated: now)
         let cal = Calendar.current, today = cal.startOfDay(for: now)
         let wave: [Double] = [18, 26, 9, 31, 42, 22, 12, 35, 48, 27, 15, 38, 33, 24.8]
         var u = Usage()
@@ -276,24 +718,80 @@ final class Store: ObservableObject {
         u.projects = [("api-gateway", 182.40), ("mobile-app", 141.75), ("design-system", 96.30), ("data-pipeline", 74.10), ("docs-site", 38.65)]
             .map { Row(id: $0.0, value: $0.1) }
         u.models = [("opus-5-5", 702.10), ("sonnet-5-5", 51.20), ("haiku-5-5", 0.42)].map { Row(id: $0.0, value: $0.1) }
-        usage = u
+        u.weekProjects = u.projects.map { Row(id: $0.id, value: $0.value * 0.28) }
+        u.weekModels = u.models
+        u.weekTokens = 412e6
+        usages = ["demo-main": u, "all": u]
+        u.today = 6.10; u.week = 48.90; u.month = 171.30
+        u.projects = [("billing-core", 98.20), ("merchant-portal", 73.10)].map { Row(id: $0.0, value: $0.1) }
+        usages["demo-work"] = u
+        live = Live(session: "demo", project: "api-gateway", cost: 3.42, started: now.addingTimeInterval(-38 * 60), active: true,
+                    done: false, turnStart: now.addingTimeInterval(-3 * 60), turnCost: 0.84, last: now)
         scanning = false
     }
 
+    /// Rediscovers accounts each cycle, so a new `/login` shows up within a minute.
     func refreshLimits() async {
-        var claude = await fetchClaude()
-        if claude.limits.isEmpty, let old = providers.first(where: { $0.short == "C" }), !old.limits.isEmpty {
-            claude.limits = old.limits
-            claude.updated = old.updated
+        accounts = await Task.detached { discoverAccounts() }.value
+        for (i, a) in accounts.enumerated() {
+            if i > 0 { try? await Task.sleep(for: .seconds(1)) }
+            var p = await fetchClaude(a)
+            if p.limits.isEmpty, let old = providers[a.id], !old.limits.isEmpty {
+                p.limits = old.limits
+                p.updated = old.updated
+            }
+            providers[a.id] = p
+            Alerts.check(a, p, multi: accounts.count > 1)
         }
-        providers = [claude]
     }
 
     func refreshUsage() async {
         scanning = true
-        let s = scanner
-        usage = await Task.detached { s.scan() }.value
+        usages = await scanner.scan(accounts)
         scanning = false
+    }
+
+    @Published var peek: Peek?
+    @Published var attention: (project: String, since: Date)?
+    private var lastEffective: [String: Double] = [:]
+
+    func show(_ p: Peek, seconds: Double = 3.5) {
+        withAnimation(.spring(response: 0.42, dampingFraction: 0.8)) { peek = p }
+        Task {
+            try? await Task.sleep(for: .seconds(seconds))
+            if peek?.id == p.id { withAnimation(.spring(response: 0.42, dampingFraction: 0.8)) { peek = nil } }
+        }
+    }
+
+    /// From the Claude Code Notification hook: permission prompt or a reply waiting for you.
+    func needsYou(_ project: String) {
+        attention = (project, Date())
+        show(Peek(icon: "hand.raised.fill", text: L("Claude needs you · %@", project), tint: palette(70)), seconds: 5)
+    }
+
+    func refreshLive() async {
+        let l = await scanner.live(accounts)
+        // turn just finished in the same session; skip quick back-and-forth under 20 s
+        if let l, let old = live, l.session == old.session, l.done, !old.done, l.last.timeIntervalSince(l.turnStart) >= 20 {
+            show(Peek(icon: "checkmark.circle.fill", text: L("Done · %@ · %@ · %@", l.project, money(l.turnCost), dur(Date().addingTimeInterval(l.last.timeIntervalSince(l.turnStart)))), tint: neon))
+        }
+        if let a = attention, let l, l.last > a.since.addingTimeInterval(2) || -a.since.timeIntervalSinceNow > 600 { attention = nil } // work resumed or stale
+        if l != live { withAnimation(.easeInOut(duration: 0.4)) { live = l } }
+        checkResets()
+    }
+
+    /// A limit that drops to ~0 (window rolled over) gets a short cyan "fresh" strip.
+    func checkResets() {
+        for a in accounts {
+            for l in limits(a.id) where l.name == "Session (5h)" || l.name == "Weekly" {
+                let k = a.id + l.name, eff = l.effective
+                if let prev = lastEffective[k], prev >= 5, eff <= max(0, prev - 20) {
+                    let name = L(l.windowMin > 300 ? "Weekly limit" : "Session limit")
+                    show(Peek(icon: "arrow.counterclockwise.circle.fill", text: L("%@ reset · fresh %d%%", name, Int(eff.rounded())) + (accounts.count > 1 ? " · \(a.name)" : ""), tint: neon))
+                }
+                lastEffective[k] = eff
+            }
+        }
     }
 }
 
@@ -335,6 +833,50 @@ func wallpaperGlow(_ screen: NSScreen) -> Color? {
     return Color(hue: hue, saturation: max(sat, 0.55), brightness: max(bri, 0.92))
 }
 
+/// Set once at launch so settings buttons can reach the delegate (SwiftUI's adaptor hides it from NSApp.delegate).
+@MainActor weak var appDelegate: AppDelegate?
+
+/// True when a non-TokenWatch window covers the whole screen: a fullscreen app, video or presentation.
+/// Window bounds need no Screen Recording permission (only titles do).
+func fullscreenWindow(on screen: NSScreen) -> Bool {
+    guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return false }
+    let f = screen.frame, primaryH = NSScreen.screens[0].frame.height
+    let target = CGRect(x: f.minX, y: primaryH - f.maxY, width: f.width, height: f.height) // CG space: top-left origin
+    let me = ProcessInfo.processInfo.processIdentifier
+    return list.contains { w in
+        guard (w[kCGWindowLayer as String] as? Int) == 0, (w[kCGWindowOwnerPID as String] as? Int32) != me,
+              let b = w[kCGWindowBounds as String], let r = CGRect(dictionaryRepresentation: b as! CFDictionary) else { return false }
+        return r == target
+    }
+}
+
+/// Lets clicks fall through to the status item button underneath.
+final class ClickThroughHost<V: View>: NSHostingView<V> {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+struct MenuBarLabel: View {
+    @ObservedObject var store: Store
+
+    var body: some View {
+        let l = store.limits(store.worst?.id), s = l.first, w = l.dropFirst().first
+        HStack(spacing: 4) {
+            if let s {
+                Ring(value: s.effective, width: 2.2, colors: palette(sev(s)), glow: 0).frame(width: 12, height: 12)
+                Text("\(Int(s.effective.rounded()))%")
+            }
+            if let w {
+                Text("·").opacity(0.4)
+                Text("\(Int(w.effective.rounded()))%")
+                Ring(value: w.effective, width: 2.2, colors: palette(sev(w)), glow: 0).frame(width: 12, height: 12)
+            }
+            if s == nil && w == nil { Spinner(size: 12, width: 2) }
+        }
+        .font(jb(11, .semibold)).monospacedDigit().fixedSize()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
 final class NotchPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
@@ -348,7 +890,110 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var wallKey = ""
     let size = CGSize(width: bodySize.width + 80, height: bodySize.height + 90)
 
+    var settingsWindow: NSWindow?
+    var launchedAtLogin = false
+    var launchedByUser = true // false for login item, URL (hook) or intent launches: no settings window then
+    var statusItem: NSStatusItem?
+    var popover: NSPopover?
+    var hiddenForFullscreen = false
+    var menuBar: Bool { UserDefaults.standard.string(forKey: "display") == "menubar" }
+
+    /// Notch island or status item, per the "display" setting. Safe to call repeatedly.
+    func applyDisplay() {
+        popover?.performClose(nil)
+        if menuBar, statusItem == nil {
+            let si = NSStatusBar.system.statusItem(withLength: 104)
+            let host = ClickThroughHost(rootView: MenuBarLabel(store: store))
+            host.frame = NSRect(x: 0, y: 0, width: 104, height: NSStatusBar.system.thickness)
+            si.button?.addSubview(host)
+            si.button?.target = self
+            si.button?.action = #selector(togglePopover)
+            statusItem = si
+        } else if !menuBar, let si = statusItem {
+            NSStatusBar.system.removeStatusItem(si)
+            statusItem = nil
+        }
+        model.expanded = false
+        panel.ignoresMouseEvents = true
+        if menuBar || hiddenForFullscreen { panel.orderOut(nil) } else { panel.orderFrontRegardless() }
+    }
+
+    @objc func togglePopover() {
+        guard let b = statusItem?.button else { return }
+        if popover?.isShown == true { popover?.performClose(nil); return }
+        if popover == nil {
+            let p = NSPopover()
+            p.behavior = .transient
+            p.contentViewController = NSHostingController(rootView: ExpandedView(store: store).frame(width: bodySize.width, height: bodySize.height))
+            popover = p
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        popover?.show(relativeTo: b.bounds, of: b, preferredEdge: .minY)
+        applyPrivacy() // the popover window exists only once shown
+    }
+
+    // ponytail: polled every 1s; no public "app went fullscreen" notification covers every case
+    func checkFullscreen() {
+        guard !menuBar else { return }
+        let screen = NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.main ?? NSScreen.screens[0]
+        let fs = fullscreenWindow(on: screen)
+        guard fs != hiddenForFullscreen else { return }
+        hiddenForFullscreen = fs
+        applyDisplay()
+    }
+
+    func applicationWillFinishLaunching(_ n: Notification) {
+        let ev = NSAppleEventManager.shared().currentAppleEvent
+        launchedAtLogin = ev?.eventID == kAEOpenApplication
+            && ev?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+        launchedByUser = !launchedAtLogin && (ev == nil || ev?.eventID == kAEOpenApplication)
+    }
+
+    /// Finder double-click while running lands here; first launch calls it too.
+    func showSettings() {
+        if settingsWindow == nil {
+            let w = NSWindow(contentRect: .zero, styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
+            w.title = "TokenWatch Settings"
+            w.titleVisibility = .hidden
+            w.titlebarAppearsTransparent = true
+            w.isMovableByWindowBackground = true
+            w.isOpaque = false
+            w.backgroundColor = .clear
+            w.isReleasedWhenClosed = false
+            let hc = NSHostingController(rootView: SettingsWindowView(store: store))
+            hc.sizingOptions = [.preferredContentSize] // window follows content (e.g. the menu bar hint row)
+            w.contentViewController = hc
+            w.center()
+            settingsWindow = w
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    /// tokenwatch://attention?project=<name>, sent by the Claude Code Notification hook.
+    func application(_ app: NSApplication, open urls: [URL]) {
+        for u in urls where u.scheme == "tokenwatch" && u.host == "attention" {
+            let project = URLComponents(url: u, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "project" }?.value
+            store.needsYou(project.flatMap { $0.isEmpty ? nil : $0 } ?? "Claude Code")
+        }
+    }
+
+    /// NSWindow.sharingType .none keeps the island out of screen shares, recordings and screenshots, but not off your screen.
+    func applyPrivacy() {
+        let hide = UserDefaults.standard.object(forKey: "hideInShares") as? Bool ?? true
+        panel.sharingType = hide ? .none : .readOnly
+        popover?.contentViewController?.view.window?.sharingType = hide ? .none : .readOnly
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showSettings()
+        return false
+    }
+
     func applicationDidFinishLaunching(_ n: Notification) {
+        appDelegate = self
+        if !CommandLine.arguments.contains("--demo") { Alerts.setUp() }
+        applyAppearance(UserDefaults.standard.string(forKey: "appearance") ?? "system")
         panel = NotchPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -360,14 +1005,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         host.sizingOptions = []
         panel.contentView = host
         place()
-        panel.orderFrontRegardless()
+        applyDisplay()
+        applyPrivacy()
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.checkFullscreen() } }
         Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.refreshGlow() } }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.wallKey = ""; self?.refreshGlow() }
+            MainActor.assumeIsolated { self?.wallKey = ""; self?.refreshGlow(); self?.checkFullscreen() }
         }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.place() }
         }
+        if CommandLine.arguments.contains("--recap") { // debug: write the card from current data, then quit
+            Task { try? await Task.sleep(for: .seconds(store.scanning ? 15 : 0.5)); exportRecap(store.usages["all"] ?? Usage(), label: ""); NSApp.terminate(nil) }
+            return
+        }
+        if CommandLine.arguments.count == 1 && launchedByUser { showSettings() }
         if CommandLine.arguments.contains("--pin") { model.expanded = true; panel.ignoresMouseEvents = false; return }
         // ponytail: 80ms mouse polling instead of tracking areas; needs no permissions, negligible CPU
         timer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
@@ -403,6 +1055,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func track() {
+        guard !menuBar, !hiddenForFullscreen else { return }
         let m = NSEvent.mouseLocation, pf = panel.frame, top = pf.maxY + 4
         let neck = NSRect(x: pf.midX - model.neckW / 2, y: pf.maxY - model.notchH - 2, width: model.neckW, height: model.notchH + 6)
         let body = NSRect(x: pf.midX - bodySize.width / 2 - 12, y: top - model.notchH - bodySize.height - 16,
@@ -419,19 +1072,38 @@ struct TokenWatchApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
 
     init() {
+        // TW_DIR=<config dir> points --dump / --hook at one profile instead of the discovered ones (tests, odd setups)
+        let accounts = ProcessInfo.processInfo.environment["TW_DIR"].map { [Account(id: "TW_DIR", name: "TW_DIR", plan: "", dir: URL(fileURLWithPath: $0))] } ?? discoverAccounts()
+        if let i = CommandLine.arguments.firstIndex(of: "--hook"), i + 1 < CommandLine.arguments.count {
+            let on = CommandLine.arguments[i + 1] == "on"
+            for a in accounts where a.dir != nil { print("\(a.name): \(setHook(a, on) ?? (on ? "hook on" : "hook off"))") }
+            exit(0)
+        }
         guard CommandLine.arguments.contains("--dump") else { return }
-        let t0 = Date(), u = LogScanner().scan()
-        print("scan \(String(format: "%.1f", -t0.timeIntervalSinceNow))s  today \(money(u.today))  7d \(money(u.week))  30d \(money(u.month))")
-        u.projects.prefix(5).forEach { print("  proj30 \($0.id) \(money($0.value))") }
-        u.models.forEach { print("  model30 \($0.id) \(money($0.value))") }
+        let sem = DispatchSemaphore(value: 0)
+        Task.detached {
+        let scanner = LogScanner()
+        let t0 = Date(), all = await scanner.scan(accounts)
+        let t1 = Date(), _ = await scanner.scan(accounts)
+        print("rescan (incremental) \(Int(-t1.timeIntervalSinceNow * 1000)) ms")
+        if let l = await scanner.live(accounts) {
+            print("live \(l.project) \(money(l.cost)) since \(clock(l.started)) active \(l.active) done \(l.done) turn \(money(l.turnCost)) \(Int(l.last.timeIntervalSince(l.turnStart)))s")
+        }
+        print("scan \(String(format: "%.1f", -t0.timeIntervalSinceNow))s  \(accounts.count) account(s)")
+        for a in accounts + [Account(id: "all", name: "ALL", plan: "", dir: nil)] {
+            let u = all[a.id] ?? Usage()
+            print("[\(a.name)] \(a.plan)  \(a.dir?.path ?? (a.id == "all" ? "" : "no config dir found"))  \(a.id)")
+            print("  today \(money(u.today))  7d \(money(u.week))  30d \(money(u.month))")
+            u.projects.prefix(3).forEach { print("  proj30 \($0.id) \(money($0.value))") }
+        }
         if let sc = NSScreen.screens.first, let c = wallpaperGlow(sc), let n = NSColor(c).usingColorSpace(.sRGB) {
             print(String(format: "glow #%02X%02X%02X", Int(n.redComponent * 255), Int(n.greenComponent * 255), Int(n.blueComponent * 255)))
         }
-        let sem = DispatchSemaphore(value: 0)
-        Task.detached {
-            let p = await fetchClaude()
-            print(p.name, p.note ?? "", p.updated.map(ago) ?? "")
+            for a in accounts {
+            let p = await fetchClaude(a)
+            print("[\(a.name)]", p.note ?? "", p.updated.map(ago) ?? "")
             p.limits.forEach { print("  \($0.name) \(Int($0.effective))% reset \(clock($0.resetsAt)) proj \(Int($0.projected))% hit \($0.hitDate.map(clock) ?? "-")") }
+            }
             sem.signal()
         }
         sem.wait()
@@ -449,20 +1121,44 @@ extension Color {
     }
 }
 
-let neon = [Color(hex: 0x5EF2FF), Color(hex: 0x9B6BFF)]
+extension Color {
+    /// Resolves per appearance, so the same palette works in light and dark.
+    init(light: UInt32, dark: UInt32) {
+        func ns(_ h: UInt32) -> NSColor { NSColor(Color(hex: h)) }
+        self.init(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? ns(dark) : ns(light) })
+    }
+}
+
+let neon = [Color(light: 0x0891B2, dark: 0x5EF2FF), Color(light: 0x7C3AED, dark: 0x9B6BFF)]
+let islandFill = Color(light: 0xF6F6F8, dark: 0x000000)
 
 func palette(_ p: Double) -> [Color] {
     p >= 90 ? [Color(hex: 0xFF3B5C), Color(hex: 0xFF8A3D)]
-        : p >= 70 ? [Color(hex: 0xFFB13D), Color(hex: 0xFF5FA2)]
+        : p >= 70 ? [Color(light: 0xD97706, dark: 0xFFB13D), Color(hex: 0xFF5FA2)]
         : neon
+}
+
+/// "system" | "light" | "dark", stored under UserDefaults key "appearance".
+func applyAppearance(_ mode: String) {
+    NSApp.appearance = mode == "light" ? NSAppearance(named: .aqua) : mode == "dark" ? NSAppearance(named: .darkAqua) : nil
 }
 
 func sev(_ l: Limit) -> Double { l.hitDate != nil ? max(l.effective, 75) : l.effective }
 
+/// Coloured text button, no pill: neon when selected, dim otherwise.
+func choice(_ label: String, _ selected: Bool, size: CGFloat = 12, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+        Text(label).font(jb(size, selected ? .bold : .regular))
+            .foregroundStyle(selected ? AnyShapeStyle(LinearGradient(colors: neon, startPoint: .leading, endPoint: .trailing))
+                                      : AnyShapeStyle(Color.primary.opacity(0.45)))
+    }
+    .buttonStyle(.plain)
+}
+
 func jb(_ size: CGFloat, _ w: Font.Weight = .regular) -> Font { .custom("JetBrains Mono", size: size).weight(w) }
 
 func caption(_ s: String) -> some View {
-    Text(s).font(jb(9.5, .semibold)).tracking(1.8).foregroundStyle(.white.opacity(0.42))
+    Text(s).font(jb(9.5, .semibold)).tracking(1.8).foregroundStyle(Color.primary.opacity(0.42))
 }
 
 /// Narrow neck hugging the notch (keeps menu bar icons visible), body flaring out below the menu bar.
@@ -517,7 +1213,7 @@ struct Ring: View {
     var body: some View {
         let v = max(0.002, min(value, 100) / 100)
         ZStack {
-            Circle().stroke(LinearGradient(colors: [.white.opacity(0.10), .white.opacity(0.03)], startPoint: .top, endPoint: .bottom), lineWidth: width)
+            Circle().stroke(LinearGradient(colors: [Color.primary.opacity(0.10), Color.primary.opacity(0.03)], startPoint: .top, endPoint: .bottom), lineWidth: width)
             if ghost > value {
                 Circle().trim(from: 0, to: min(ghost, 100) / 100)
                     .stroke(colors[1].opacity(0.5), style: StrokeStyle(lineWidth: max(1.2, width * 0.18), lineCap: .round))
@@ -555,7 +1251,7 @@ struct Skeleton: View {
     var body: some View {
         TimelineView(.animation) { t in
             let o = 0.08 + 0.05 * sin(t.date.timeIntervalSinceReferenceDate * 4)
-            Capsule().fill(.white.opacity(o))
+            Capsule().fill(Color.primary.opacity(o))
         }
         .frame(width: width, height: 8)
     }
@@ -568,7 +1264,7 @@ struct Ticks: View {
         ZStack {
             ForEach(0..<60, id: \.self) { i in
                 let major = i % 5 == 0
-                Capsule().fill(.white.opacity(major ? 0.32 : 0.10))
+                Capsule().fill(Color.primary.opacity(major ? 0.32 : 0.10))
                     .frame(width: major ? 1.6 : 1, height: major ? 6 : 3)
                     .offset(y: -radius)
                     .rotationEffect(.degrees(Double(i) * 6))
@@ -582,24 +1278,47 @@ struct Ticks: View {
 struct NotchView: View {
     @ObservedObject var store: Store
     @ObservedObject var model: NotchModel
+    @Environment(\.colorScheme) var scheme
 
     var body: some View {
-        let limits = store.providers.first?.limits ?? []
+        let worst = store.worst
+        let limits = store.limits(worst?.id)
+        let idx = store.accounts.count > 1 ? worst.flatMap { w in store.accounts.firstIndex { $0.id == w.id } }.map { "\($0 + 1)" } : nil
         let session = limits.first, weekly = limits.dropFirst().first
         let alarm = limits.map(sev).max() ?? 0
-        let glow = model.glow ?? neon[0]
+        let working = store.live?.active == true
+        let needsYou = store.attention != nil
+        let glow = needsYou ? palette(70)[0] : model.glow ?? neon[0]
         let e = model.expanded
-        let shape = IslandShape(neckW: model.neckW, neckH: e ? model.notchH : model.notchH - 11,
-                                bodyW: e ? bodySize.width : model.neckW, bodyH: e ? bodySize.height : 11, radius: e ? 30 : 11)
+        let peek = e ? nil : store.peek
+        let shape = IslandShape(neckW: model.neckW, neckH: e || peek != nil ? model.notchH : model.notchH - 11,
+                                bodyW: e ? bodySize.width : peek != nil ? max(model.neckW, 470) : model.neckW,
+                                bodyH: e ? bodySize.height : peek != nil ? 40 : 11, radius: e ? 30 : peek != nil ? 20 : 11)
         ZStack(alignment: .top) {
-            TimelineView(.animation(paused: e || alarm < 70)) { t in
-                let pulse = 0.5 + 0.5 * sin(t.date.timeIntervalSinceReferenceDate * 2.2)
-                shape.fill(.black)
+            TimelineView(.animation(paused: e || (alarm < 70 && !working && !needsYou))) { t in
+                let now = t.date.timeIntervalSinceReferenceDate
+                let pulse = 0.5 + 0.5 * sin(now * 2.2), breath = 0.5 + 0.5 * sin(now * 1.3)
+                // alarm pulse beats the calmer breathing while an agent works
+                let o = e ? 0.45 : alarm >= 70 || needsYou ? 0.3 + 0.7 * pulse : working ? 0.35 + 0.5 * breath : 0.55
+                // collapsed stays solid black to melt into the hardware notch; open, it turns to tinted glass
+                ZStack {
+                    shape.fill(.black).opacity(e ? 0 : 1)
+                    if e {
+                        Color.clear.glass(shape, tint: islandFill.opacity(0.45))
+                        // same brand glows as the settings window, caught inside the glass
+                        ZStack {
+                            RadialGradient(colors: [neon[1].opacity(0.22), .clear], center: .topTrailing, startRadius: 0, endRadius: 380)
+                            RadialGradient(colors: [neon[0].opacity(0.14), .clear], center: .bottomLeading, startRadius: 0, endRadius: 340)
+                        }
+                        .clipShape(shape)
+                    }
+                }
                     .overlay(shape.stroke(LinearGradient(colors: [.clear, glow.opacity(e ? 0.45 : 0.25)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
-                    .shadow(color: glow.opacity(e ? 0.45 : (alarm >= 70 ? 0.3 + 0.7 * pulse : 0.55)), radius: e ? 26 : 10)
+                    .shadow(color: glow.opacity(o), radius: e ? 26 : working && alarm < 70 ? 8 + 6 * breath : 10)
             }
 
             HStack(spacing: 5) {
+                if let idx { Text(idx).font(jb(8, .bold)).opacity(0.5) }
                 if let s = session {
                     Ring(value: s.effective, width: 2.6, colors: palette(sev(s)), glow: 3).frame(width: 13, height: 13)
                     Text("\(Int(s.effective.rounded()))%")
@@ -618,9 +1337,22 @@ struct NotchView: View {
             .monospacedDigit()
             .lineLimit(1)
             .fixedSize()
-            .foregroundStyle(.white.opacity(0.9))
+            .foregroundStyle(Color.primary.opacity(0.9))
             .padding(.horizontal, 7)
             .frame(width: model.neckW, height: model.notchH)
+            .environment(\.colorScheme, e ? scheme : .dark)
+
+            if let peek {
+                HStack(spacing: 9) {
+                    Image(systemName: peek.icon).font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(LinearGradient(colors: peek.tint, startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .shadow(color: peek.tint[0].opacity(0.7), radius: 6)
+                    Text(peek.text).font(jb(12, .semibold)).foregroundStyle(.white.opacity(0.92)).lineLimit(1)
+                }
+                .frame(width: max(model.neckW, 470) - 28, height: 40)
+                .padding(.top, model.notchH)
+                .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .top)))
+            }
 
             if e {
                 ExpandedView(store: store)
@@ -634,44 +1366,602 @@ struct NotchView: View {
     }
 }
 
+/// Shareable 1200×675 weekly card, always dark. Rendered at 2x into ~/Downloads.
+struct RecapCard: View {
+    let u: Usage
+    let label: String
+
+    func cap(_ s: String) -> some View { Text(s).font(jb(15, .semibold)).tracking(3).foregroundStyle(.white.opacity(0.45)) }
+    func stat(_ k: String, _ v: String) -> some View {
+        HStack { cap(k); Spacer(); Text(v).font(jb(22, .bold)).foregroundStyle(.white.opacity(0.9)) }.frame(width: 420)
+    }
+
+    var body: some View {
+        let week = Array(u.days.suffix(7)), cur = week.reduce(0) { $0 + $1.cost }
+        let prev = u.days.dropLast(7).reduce(0) { $0 + $1.cost }
+        let delta = prev > 0 ? (cur / prev - 1) * 100 : nil
+        let days = u.days.reversed().drop { $0.cost == 0 && Calendar.current.isDateInToday($0.id) }
+        let streak = days.prefix { $0.cost > 0 }.count
+        let maxD = max(week.map(\.cost).max() ?? 1, 0.01), maxP = max(u.weekProjects.first?.value ?? 1, 0.0001)
+        let df = { (f: String) -> DateFormatter in let d = DateFormatter(); d.locale = uiLocale; d.dateFormat = f; return d }
+        let grad = LinearGradient(colors: [Color(hex: 0x5EF2FF), Color(hex: 0x9B6BFF)], startPoint: .leading, endPoint: .trailing)
+        VStack(alignment: .leading, spacing: 40) {
+            HStack {
+                Text("TOKENWATCH").font(jb(22, .heavy)).tracking(7).foregroundStyle(grad)
+                Spacer()
+                cap("\(L("WEEKLY RECAP")) · \(week.first.map { df("d MMM").string(from: $0.id) } ?? "") – \(df("d MMM yyyy").string(from: Date()))".uppercased())
+            }
+            HStack(alignment: .bottom, spacing: 70) {
+                VStack(alignment: .leading, spacing: 10) {
+                    cap(label.isEmpty ? L("API VALUE · 7 DAYS") : "\(L("API VALUE · 7 DAYS")) · \(label.uppercased())")
+                    Text(money(cur)).font(jb(104, .heavy)).monospacedDigit().foregroundStyle(grad)
+                        .shadow(color: Color(hex: 0x5EF2FF).opacity(0.5), radius: 24)
+                    if let delta {
+                        Text(L("%@%.0f%% vs last week", delta >= 0 ? "↑" : "↓", abs(delta)))
+                            .font(jb(22, .semibold)).foregroundStyle(.white.opacity(0.6))
+                    }
+                }
+                Spacer(minLength: 0)
+                HStack(alignment: .bottom, spacing: 22) {
+                    ForEach(week) { d in
+                        VStack(spacing: 10) {
+                            Capsule().fill(LinearGradient(colors: [Color(hex: 0x9B6BFF), Color(hex: 0x5EF2FF)], startPoint: .bottom, endPoint: .top))
+                                .frame(width: 50, height: max(8, 200 * d.cost / maxD))
+                                .shadow(color: Color(hex: 0x9B6BFF).opacity(0.6), radius: 10)
+                            Text(df("EEE").string(from: d.id).uppercased()).font(jb(14, .semibold)).foregroundStyle(.white.opacity(0.45))
+                        }
+                    }
+                }
+            }
+            HStack(alignment: .top, spacing: 0) {
+                VStack(alignment: .leading, spacing: 14) {
+                    cap(L("TOP PROJECTS"))
+                    ForEach(u.weekProjects.prefix(3)) { r in
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text(r.id).lineLimit(1).foregroundStyle(.white.opacity(0.9))
+                                Spacer()
+                                Text(money(r.value)).foregroundStyle(.white.opacity(0.55))
+                            }
+                            .font(jb(20, .semibold))
+                            Capsule().fill(grad).frame(width: max(6, 460 * r.value / maxP), height: 5)
+                        }
+                        .frame(width: 460)
+                    }
+                }
+                Spacer(minLength: 0)
+                VStack(alignment: .leading, spacing: 16) {
+                    cap(L("THE WEEK"))
+                    stat(L("STREAK"), L(streak == 1 ? "%d day" : "%d days", streak))
+                    stat(L("ACTIVE DAYS"), "\(week.filter { $0.cost > 0 }.count)/7")
+                    stat(L("TOKENS"), toks(u.weekTokens))
+                    stat(L("TOP MODEL"), u.weekModels.first?.id ?? "-")
+                }
+            }
+        }
+        .padding(64)
+        .frame(width: 1200, height: 675, alignment: .topLeading)
+        .background(
+            ZStack {
+                Color.black
+                RadialGradient(colors: [Color(hex: 0x9B6BFF).opacity(0.28), .clear], center: .topTrailing, startRadius: 0, endRadius: 700)
+                RadialGradient(colors: [Color(hex: 0x5EF2FF).opacity(0.16), .clear], center: .bottomLeading, startRadius: 0, endRadius: 600)
+            }
+        )
+        .environment(\.colorScheme, .dark)
+    }
+}
+
+@MainActor
+func exportRecap(_ u: Usage, label: String) {
+    let r = ImageRenderer(content: RecapCard(u: u, label: label))
+    r.scale = 2
+    guard let cg = r.cgImage, let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]),
+          let dir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first else { return }
+    let f = DateFormatter()
+    f.dateFormat = "yyyy-MM-dd"
+    let url = dir.appendingPathComponent("TokenWatch-recap-\(f.string(from: Date())).png")
+    guard (try? png.write(to: url)) != nil else { return }
+    NSWorkspace.shared.activateFileViewerSelecting([url])
+}
+
+/// Header icon: dim at rest; on hover it lifts into a glass bubble with the neon gradient and a glow.
+struct HeaderButton: View {
+    @AppStorage("language") private var language = "system"
+    let icon: String
+    let help: String
+    var tint: [Color] = neon
+    var spinning = false
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            TimelineView(.animation(paused: !spinning)) { t in
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .semibold))
+                    .rotationEffect(.degrees(spinning ? t.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1) * 360 : 0))
+            }
+            .foregroundStyle(hover ? AnyShapeStyle(LinearGradient(colors: tint, startPoint: .topLeading, endPoint: .bottomTrailing))
+                                   : AnyShapeStyle(Color.primary.opacity(0.5)))
+            .frame(width: 26, height: 26)
+            .background {
+                if hover {
+                    Circle().fill(tint[1].opacity(0.14))
+                        .glass(Circle(), interactive: true)
+                        .overlay(Circle().stroke(LinearGradient(colors: tint.map { $0.opacity(0.7) }, startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.75))
+                        .shadow(color: tint[1].opacity(0.55), radius: 8)
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                }
+            }
+            .scaleEffect(hover ? 1.12 : 1)
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(L(help))
+        .onHover { h in withAnimation(.spring(response: 0.28, dampingFraction: 0.65)) { hover = h } }
+    }
+}
+
+struct LiveBadge: View {
+    @AppStorage("language") private var language = "system"
+    let live: Live
+    let currency: String // input only so a currency switch re-renders the badge
+
+    var body: some View {
+        HStack(spacing: 7) {
+            TimelineView(.animation(paused: !live.active)) { t in
+                Circle().fill(live.active ? neon[0] : Color.primary.opacity(0.3)).frame(width: 6, height: 6)
+                    .shadow(color: neon[0].opacity(live.active ? 0.5 + 0.5 * sin(t.date.timeIntervalSinceReferenceDate * 4) : 0), radius: 4)
+            }
+            caption(L(live.active ? "LIVE" : "LAST SESSION"))
+            Text(live.project).lineLimit(1).foregroundStyle(Color.primary.opacity(0.75)).frame(maxWidth: 130, alignment: .leading)
+            Text(money(live.cost)).bold().monospacedDigit()
+                .foregroundStyle(LinearGradient(colors: neon, startPoint: .leading, endPoint: .trailing))
+                .contentTransition(.numericText(value: live.cost))
+            Text(dur(Date().addingTimeInterval(-live.started.timeIntervalSinceNow))).foregroundStyle(Color.primary.opacity(0.45))
+        }
+        .font(jb(10.5))
+        .fixedSize()
+    }
+}
+
+/// Registers or removes the login item; returns a message to show when it did not work.
+func setLaunchAtLogin(_ on: Bool) -> String? {
+    do { try on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister() } catch { return error.localizedDescription }
+    return SMAppService.mainApp.status == .requiresApproval ? L("Allow TokenWatch in System Settings › Login Items") : nil
+}
+
+extension View {
+    /// Liquid Glass on macOS 26+, frosted material before that.
+    @ViewBuilder
+    func glass<S: Shape>(_ shape: S, tint: Color? = nil, interactive: Bool = false) -> some View {
+        if #available(macOS 26, *) {
+            let g = tint.map { Glass.regular.tint($0) } ?? .regular
+            glassEffect(interactive ? g.interactive() : g, in: shape)
+        } else {
+            background(tint?.opacity(0.2) ?? .clear, in: shape).background(.ultraThinMaterial, in: shape)
+        }
+    }
+}
+
+/// Desktop blur behind the whole settings window, under the titlebar too.
+struct WindowBlur: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let v = NSVisualEffectView()
+        v.material = .underWindowBackground
+        v.blendingMode = .behindWindow
+        v.state = .active
+        return v
+    }
+    func updateNSView(_ v: NSVisualEffectView, context: Context) {}
+}
+
+/// The window Finder opens: brand header, glass cards, sliding segmented controls.
+struct SettingsWindowView: View {
+    @ObservedObject var store: Store
+    @AppStorage("appearance") private var appearance = "system"
+    @AppStorage("display") private var display = "notch"
+    @State private var login = SMAppService.mainApp.status == .enabled
+    @State private var loginError: String?
+    @State private var picker = false
+    @AppStorage("language") private var language = "system"
+    @AppStorage("alerts") private var alerts = true
+    @AppStorage("hideInShares") private var hideInShares = true
+    @State private var blocked = false
+    @State private var hookOn = false
+    @State private var hookError: String?
+    @Namespace private var ns
+
+    let grad = LinearGradient(colors: neon, startPoint: .leading, endPoint: .trailing)
+    var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev" }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            header
+            section(L("LOOK")) {
+                row(L("Appearance"), L("Follows macOS unless you pick one")) {
+                    segmented("appearance", [("system", L("System")), ("light", L("Light")), ("dark", L("Dark"))], $appearance) { applyAppearance($0) }
+                }
+                Divider().opacity(0.4)
+                row(L("Language"), L("Follows macOS unless you pick one")) {
+                    segmented("language", [("system", L("System")), ("en", "English"), ("bs", "Bosanski")], $language) { _ in appDelegate?.store.languageChanged() }
+                }
+                Divider().opacity(0.4)
+                row(L("Show in"), L(display == "menubar" ? "Menu bar icon, panel opens on click" : "Island around the notch, opens on hover")) {
+                    segmented("display", [("notch", L("Notch")), ("menubar", L("Menu bar"))], $display) { _ in appDelegate?.applyDisplay() }
+                }
+                if display == "menubar" {
+                    Button { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.ControlCenter-Settings.extension")!) } label: {
+                        Label(L("Not showing? Allow TokenWatch in System Settings › Menu Bar"), systemImage: "arrow.up.forward.app")
+                            .font(jb(10.5)).foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            section(L("MONEY")) {
+                row(L("Currency"), store.currency == "USD" ? L("List API prices, no exchange rates fetched")
+                    : fxCode == store.currency ? "1 USD = \(String(format: fxMul >= 10 ? "%.2f" : "%.4f", fxMul)) \(fxCode) · ECB \(store.fx?.day ?? "")"
+                    : L("Fetching today's rates…")) {
+                    Button { picker.toggle() } label: {
+                        HStack(spacing: 7) {
+                            Text(flag(store.currency)).font(.system(size: 15))
+                            Text(store.currency).font(jb(12, .bold))
+                            Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
+                                .rotationEffect(.degrees(picker ? 180 : 0))
+                        }
+                        .padding(.horizontal, 14).padding(.vertical, 7)
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .glass(Capsule(), interactive: true)
+                    .popover(isPresented: $picker, arrowEdge: .bottom) { CurrencyPicker(store: store) { picker = false } }
+                }
+            }
+            section(L("SYSTEM")) {
+                row(L("Limit alerts"), alerts && blocked ? L("Blocked by macOS, allow in System Settings ↗") : L("Notify at 80% and 95%")) {
+                    Toggle("", isOn: $alerts).toggleStyle(NeonToggle()).labelsHidden()
+                        .onChange(of: alerts) { _, on in if on { Alerts.setUp() } }
+                }
+                .onTapGesture {
+                    guard alerts && blocked else { return }
+                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier ?? "")")!)
+                }
+                .task(id: alerts) { blocked = await Alerts.blocked() }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in Task { blocked = await Alerts.blocked() } }
+                Divider().opacity(0.4)
+                row(L("Ping when Claude needs you"), hookError ?? (hookOn ? L("Hook installed in %d profile(s)", store.accounts.filter(hookInstalled).count) : L("Adds a Notification hook to Claude Code"))) {
+                    Toggle("", isOn: Binding(get: { hookOn }, set: { on in
+                        hookError = store.accounts.compactMap { setHook($0, on) }.first
+                        hookOn = store.accounts.contains(where: hookInstalled)
+                    }))
+                    .toggleStyle(NeonToggle()).labelsHidden()
+                }
+                .onAppear { hookOn = store.accounts.contains(where: hookInstalled) }
+                Divider().opacity(0.4)
+                row(L("Hide from screen sharing"), L("You see it, Teams, Zoom and recordings don't")) {
+                    Toggle("", isOn: $hideInShares).toggleStyle(NeonToggle()).labelsHidden()
+                        .onChange(of: hideInShares) { _, _ in appDelegate?.applyPrivacy() }
+                }
+                Divider().opacity(0.4)
+                row(L("Launch at login"), loginError ?? L("Start quietly, no window")) {
+                    Toggle("", isOn: Binding(get: { login }, set: { on in
+                        loginError = setLaunchAtLogin(on)
+                        login = SMAppService.mainApp.status == .enabled
+                    }))
+                    .toggleStyle(NeonToggle()).labelsHidden()
+                }
+            }
+            HStack(spacing: 8) {
+                Image(systemName: "lock.shield")
+                Text(L("No accounts, no telemetry. Your data stays on this Mac."))
+                Spacer()
+                Button(L("Quit")) { NSApp.terminate(nil) }.font(jb(11, .semibold)).modifier(GlassButton())
+            }
+            .font(jb(10.5)).foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 28).padding(.bottom, 24).padding(.top, 44)
+        .frame(width: 580)
+        .background {
+            ZStack {
+                WindowBlur()
+                Circle().fill(neon[1].opacity(0.35)).frame(width: 340).blur(radius: 90).offset(x: 220, y: -200)
+                Circle().fill(neon[0].opacity(0.22)).frame(width: 300).blur(radius: 90).offset(x: -230, y: 220)
+            }
+            .ignoresSafeArea()
+        }
+    }
+
+    var header: some View {
+        HStack(spacing: 16) {
+            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 64, height: 64)
+                .shadow(color: neon[1].opacity(0.45), radius: 14, y: 4)
+            VStack(alignment: .leading, spacing: 5) {
+                Text("TOKENWATCH").font(jb(20, .heavy)).tracking(5).foregroundStyle(grad)
+                Text(L("Claude limits and spend, living in your notch")).font(jb(11)).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Text("v\(version)").font(jb(10.5, .semibold)).foregroundStyle(.secondary)
+                .padding(.horizontal, 10).padding(.vertical, 5).glass(Capsule())
+        }
+    }
+
+    func section<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            caption(title).padding(.leading, 6)
+            VStack(alignment: .leading, spacing: 12) { content() }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .glass(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        }
+    }
+
+    func row<C: View>(_ title: String, _ subtitle: String, @ViewBuilder _ control: () -> C) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(jb(13, .semibold))
+                Text(subtitle).font(jb(10.5)).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            control()
+        }
+    }
+
+    /// Glass track with a neon thumb that slides between options.
+    func segmented(_ id: String, _ options: [(String, String)], _ sel: Binding<String>, onPick: @escaping (String) -> Void) -> some View {
+        HStack(spacing: 2) {
+            ForEach(options, id: \.0) { value, label in
+                let on = sel.wrappedValue == value
+                Button {
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { sel.wrappedValue = value }
+                    onPick(value)
+                } label: {
+                    Text(label).font(jb(11.5, on ? .bold : .medium)).lineLimit(1).fixedSize()
+                        .foregroundStyle(on ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background {
+                            if on {
+                                Capsule().fill(LinearGradient(colors: neon.map { $0.opacity(0.45) }, startPoint: .leading, endPoint: .trailing))
+                                    .overlay(Capsule().stroke(.white.opacity(0.25), lineWidth: 0.5))
+                                    .shadow(color: neon[1].opacity(0.4), radius: 6)
+                                    .matchedGeometryEffect(id: id, in: ns)
+                            }
+                        }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .glass(Capsule())
+    }
+}
+
+/// Grouped tiles instead of a long native menu: flag, code, full name, neon outline on the current one.
+struct CurrencyPicker: View {
+    @ObservedObject var store: Store
+    @AppStorage("language") private var language = "system"
+    let close: () -> Void
+    @State private var hover: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ForEach(currencyGroups, id: \.0) { group, items in
+                VStack(alignment: .leading, spacing: 8) {
+                    caption(L(group)).padding(.leading, 2)
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
+                        ForEach(items, id: \.code) { tile($0.code, $0.flag, $0.name) }
+                    }
+                }
+            }
+            Text(L("ECB reference rates · BAM pegged to EUR · RSD, MKD, ALL: open.er-api.com"))
+                .font(jb(9.5)).foregroundStyle(.secondary)
+        }
+        .padding(16)
+        .frame(width: 520)
+    }
+
+    func tile(_ code: String, _ flag: String, _ name: String) -> some View {
+        let on = store.currency == code
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return Button {
+            store.setCurrency(code)
+            close()
+        } label: {
+            HStack(spacing: 9) {
+                Text(flag).font(.system(size: 20))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(code).font(jb(12.5, .bold))
+                    Text(L(name)).font(jb(9)).foregroundStyle(Color.primary.opacity(on ? 0.75 : 0.5)).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                if on { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(neon[0]) }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .background(shape.fill(on ? AnyShapeStyle(LinearGradient(colors: neon.map { $0.opacity(0.28) }, startPoint: .leading, endPoint: .trailing))
+                                       : AnyShapeStyle(Color.primary.opacity(hover == code ? 0.10 : 0.04))))
+            .overlay(shape.stroke(on ? AnyShapeStyle(LinearGradient(colors: neon, startPoint: .leading, endPoint: .trailing))
+                                     : AnyShapeStyle(Color.primary.opacity(0.08)), lineWidth: on ? 1 : 0.5))
+            .shadow(color: on ? neon[1].opacity(0.35) : .clear, radius: 8)
+            .contentShape(shape)
+            .animation(.easeOut(duration: 0.12), value: hover)
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 ? code : (hover == code ? nil : hover) }
+    }
+}
+
+/// Brand switch: neon gradient track with glow when on, quiet glass when off, spring knob.
+struct NeonToggle: ToggleStyle {
+    func makeBody(configuration c: Configuration) -> some View {
+        let on = c.isOn
+        ZStack(alignment: on ? .trailing : .leading) {
+            Capsule().fill(Color.primary.opacity(0.06)).glass(Capsule())
+            Capsule().fill(LinearGradient(colors: neon, startPoint: .leading, endPoint: .trailing))
+                .overlay(Capsule().stroke(.white.opacity(0.35), lineWidth: 0.75))
+                .shadow(color: neon[1].opacity(0.55), radius: 8)
+                .opacity(on ? 1 : 0)
+            Circle()
+                .fill(LinearGradient(colors: [.white, Color(white: 0.9)], startPoint: .top, endPoint: .bottom))
+                .overlay {
+                    Image(systemName: "checkmark").font(.system(size: 9, weight: .heavy))
+                        .foregroundStyle(LinearGradient(colors: neon.reversed(), startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .opacity(on ? 1 : 0).scaleEffect(on ? 1 : 0.4)
+                }
+                .shadow(color: .black.opacity(0.28), radius: 2, y: 1)
+                .shadow(color: on ? neon[0].opacity(0.6) : .clear, radius: 6)
+                .padding(3)
+        }
+        .frame(width: 48, height: 28)
+        .contentShape(Capsule())
+        .onTapGesture { withAnimation(.spring(response: 0.32, dampingFraction: 0.68)) { c.isOn.toggle() } }
+        .accessibilityRepresentation { Toggle(isOn: c.$isOn) { c.label } }
+    }
+}
+
+struct GlassButton: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 26, *) { content.buttonStyle(.glass) } else { content.buttonStyle(.bordered) }
+    }
+}
+
+struct SettingsView: View {
+    @ObservedObject var store: Store
+    @AppStorage("language") private var language = "system"
+    @AppStorage("alerts") private var alerts = true
+    @AppStorage("appearance") private var appearance = "system"
+    @AppStorage("display") private var display = "notch"
+    @State private var login = SMAppService.mainApp.status == .enabled
+    @State private var loginError: String?
+
+    func setLogin(_ on: Bool) {
+        loginError = setLaunchAtLogin(on)
+        login = SMAppService.mainApp.status == .enabled
+    }
+
+    func option(_ label: String, _ selected: Bool, _ action: @escaping () -> Void) -> some View { choice(L(label), selected, action: action) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            caption(L("SETTINGS"))
+            HStack(spacing: 18) {
+                caption(L("APPEARANCE")).frame(width: 150, alignment: .leading)
+                ForEach(["system", "light", "dark"], id: \.self) { m in
+                    option(m, m == appearance) { appearance = m; applyAppearance(m) }
+                }
+            }
+            HStack(spacing: 18) {
+                caption(L("SHOW IN")).frame(width: 150, alignment: .leading)
+                option("notch", display == "notch") { display = "notch"; appDelegate?.applyDisplay() }
+                option("menu bar", display == "menubar") { display = "menubar"; appDelegate?.applyDisplay() }
+            }
+            if display == "menubar" { // macOS hides new status items until the user allows them
+                Button { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.ControlCenter-Settings.extension")!) } label: {
+                    Text(L("Not in the menu bar? Allow TokenWatch in System Settings › Menu Bar ↗")).font(jb(10)).foregroundStyle(Color.primary.opacity(0.55))
+                }
+                .buttonStyle(.plain)
+            }
+            HStack(spacing: 18) {
+                caption(L("CURRENCY")).frame(width: 150, alignment: .leading)
+                Menu {
+                    ForEach(currencies, id: \.self) { c in Button(c) { store.setCurrency(c) } }
+                } label: {
+                    Text(store.currency).font(jb(12, .bold))
+                }
+                .menuStyle(.borderlessButton).fixedSize()
+                if store.currency != "USD" {
+                    Text(fxCode == store.currency
+                         ? "1 USD = \(String(format: fxMul >= 10 ? "%.2f" : "%.4f", fxMul)) \(fxCode) · ECB \(store.fx?.day ?? "")"
+                         : L("fetching rates…"))
+                        .font(jb(10)).foregroundStyle(Color.primary.opacity(0.45))
+                }
+            }
+            HStack(spacing: 18) {
+                caption(L("LANGUAGE")).frame(width: 150, alignment: .leading)
+                option("system", language == "system") { language = "system"; store.languageChanged() }
+                option("English", language == "en") { language = "en"; store.languageChanged() }
+                option("Bosanski", language == "bs") { language = "bs"; store.languageChanged() }
+            }
+            HStack(spacing: 18) {
+                caption(L("ALERTS")).frame(width: 150, alignment: .leading)
+                option("on", alerts) { alerts = true; Alerts.setUp() }
+                option("off", !alerts) { alerts = false }
+            }
+            HStack(spacing: 18) {
+                caption(L("LAUNCH AT LOGIN")).frame(width: 150, alignment: .leading)
+                option("on", login) { setLogin(true) }
+                option("off", !login) { setLogin(false) }
+            }
+            if let loginError { Text(loginError).font(jb(10)).foregroundStyle(palette(95)[0]) }
+        }
+    }
+
+}
+
 struct ExpandedView: View {
     @ObservedObject var store: Store
     @State private var shown = false
+    @State private var settings = false
+    @State private var tab: String? // account id or "all"; nil = riskiest account
+    @AppStorage("language") private var language = "system"
 
     var body: some View {
-        let claude = store.providers.first
-        let u = store.usage
+        let sel = tab ?? store.worst?.id ?? "all"
+        // "all" shows the riskiest account's rings with everyone's cost
+        let claude = store.providers[sel == "all" ? store.worst?.id ?? "" : sel]
+        let u = store.usages[sel] ?? Usage()
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 0) {
                 Text("TOKENWATCH").font(jb(10, .bold)).tracking(3)
                     .foregroundStyle(LinearGradient(colors: neon, startPoint: .leading, endPoint: .trailing))
-                Spacer()
-                Text(claude?.note ?? claude?.updated.map(ago) ?? "offline").font(jb(10))
-                Button { Task { await store.refreshLimits(); await store.refreshUsage() } } label: {
-                    TimelineView(.animation(paused: !store.scanning)) { t in
-                        Image(systemName: "arrow.clockwise")
-                            .rotationEffect(.degrees(store.scanning ? t.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1) * 360 : 0))
+                if store.accounts.count > 1 {
+                    HStack(spacing: 14) {
+                        ForEach(store.accounts) { a in
+                            choice(a.plan.isEmpty ? a.name : "\(a.name)·\(a.plan)", sel == a.id, size: 10.5) { tab = a.id }
+                        }
+                        choice(L("all"), sel == "all", size: 10.5) { tab = "all" }
                     }
+                    .padding(.leading, 18)
                 }
-                .buttonStyle(.plain).padding(.leading, 12)
-                Button { NSApp.terminate(nil) } label: { Image(systemName: "power") }.buttonStyle(.plain).padding(.leading, 10)
+                Spacer()
+                Text(claude?.note ?? claude?.updated.map(ago) ?? L("offline")).font(jb(10))
+                HStack(spacing: 4) {
+                    HeaderButton(icon: "arrow.clockwise", help: "Refresh now", spinning: store.scanning) {
+                        Task { await store.refreshLimits(); await store.refreshUsage() }
+                    }
+                    HeaderButton(icon: "square.and.arrow.up", help: "Save weekly recap PNG to Downloads") {
+                        exportRecap(u, label: sel == "all" ? "all accounts" : store.accounts.count > 1 ? store.accounts.first { $0.id == sel }?.name ?? "" : "")
+                    }
+                    HeaderButton(icon: settings ? "xmark" : "gearshape", help: settings ? "Back to dashboard" : "Settings") { settings.toggle() }
+                    HeaderButton(icon: "power", help: "Quit TokenWatch", tint: palette(95)) { NSApp.terminate(nil) }
+                }
+                .padding(.leading, 8)
             }
             .font(jb(11, .semibold))
-            .foregroundStyle(.white.opacity(0.5))
+            .foregroundStyle(Color.primary.opacity(0.5))
 
-            HStack(alignment: .top, spacing: 26) {
-                gauge(claude)
-                cost(u)
-                projects(u)
-            }
+            if settings {
+                SettingsView(store: store)
+            } else {
+                HStack(alignment: .top, spacing: 26) {
+                    gauge(claude)
+                    cost(u)
+                    projects(u)
+                }
 
-            HStack(spacing: 10) {
-                caption("MODELS · 30D")
-                Text(u.models.prefix(3).map { "\($0.id) \(money($0.value))" }.joined(separator: "  ·  "))
-                    .foregroundStyle(.white.opacity(0.55))
-                Spacer()
+                HStack(spacing: 10) {
+                    if let l = store.live {
+                        LiveBadge(live: l, currency: fxCode)
+                        Spacer(minLength: 14)
+                    }
+                    caption(L("MODELS · 30D"))
+                    Text(u.models.prefix(store.live == nil ? 3 : 2).map { "\($0.id) \(money($0.value))" }.joined(separator: "  ·  "))
+                        .lineLimit(1)
+                        .foregroundStyle(Color.primary.opacity(0.55))
+                    Spacer()
+                }
+                .font(jb(10.5))
             }
-            .font(jb(10.5))
         }
         .padding(.horizontal, 24)
         .padding(.top, 14)
@@ -698,16 +1988,16 @@ struct ExpandedView: View {
                 }
                 VStack(spacing: 1) {
                     HStack(alignment: .firstTextBaseline, spacing: 1) {
-                        Text(w.map { "\(Int($0.effective.rounded()))" } ?? "--").font(jb(30, .heavy)).foregroundStyle(.white)
-                        Text("%").font(jb(13, .bold)).foregroundStyle(.white.opacity(0.5))
+                        Text(w.map { "\(Int($0.effective.rounded()))" } ?? "--").font(jb(30, .heavy)).foregroundStyle(Color.primary)
+                        Text("%").font(jb(13, .bold)).foregroundStyle(Color.primary.opacity(0.5))
                     }
-                    caption(w == nil ? "SYNCING" : "WEEK")
+                    caption(L(w == nil ? "SYNCING" : "WEEK"))
                 }
             }
             .frame(width: 168, height: 168)
             VStack(alignment: .leading, spacing: 4) {
-                if let s { legend("5H", s) }
-                if let w { legend("WEEK", w) }
+                if let s { legend(L("5H"), s) }
+                if let w { legend(lang == "bs" ? "SED" : "WEEK", w) } // "SEDMICA" would truncate the reset time
                 if let w { forecast(w) }
             }
             .font(jb(10.5))
@@ -718,16 +2008,16 @@ struct ExpandedView: View {
     func legend(_ name: String, _ l: Limit) -> some View {
         HStack(spacing: 6) {
             Text("\(name) \(Int(l.effective.rounded()))%").bold().foregroundStyle(palette(sev(l))[0])
-            Text(l.resetsAt < Date() ? "reset" : "resets \(l.windowMin > 300 ? clock(l.resetsAt) : "in " + dur(l.resetsAt))")
-                .foregroundStyle(.white.opacity(0.45))
+            Text(l.resetsAt < Date() ? L("reset") : l.windowMin > 300 ? L("resets %@", clock(l.resetsAt)) : L("resets in %@", dur(l.resetsAt)))
+                .foregroundStyle(Color.primary.opacity(0.45))
         }
     }
 
     func forecast(_ l: Limit) -> some View {
         let (text, col): (String, Color) = {
-            if l.resetsAt < Date() || l.elapsedFrac < 0.1 { return ("pace: warming up", .white.opacity(0.4)) }
-            if let hit = l.hitDate { return ("limit hit \(clock(hit))", palette(95)[0]) }
-            return ("~\(Int(l.projected.rounded()))% by reset", .white.opacity(0.55))
+            if l.resetsAt < Date() || l.elapsedFrac < 0.1 { return (L("pace: warming up"), Color.primary.opacity(0.4)) }
+            if let hit = l.hitDate { return (L("limit hit %@", clock(hit)), palette(95)[0]) }
+            return (L("~%d%% by reset", Int(l.projected.rounded())), Color.primary.opacity(0.55))
         }()
         return Text(text).bold().foregroundStyle(col)
     }
@@ -735,11 +2025,11 @@ struct ExpandedView: View {
     func cost(_ u: Usage) -> some View {
         let maxV = max(u.days.map(\.cost).max() ?? 1, 0.01)
         return VStack(alignment: .leading, spacing: 6) {
-            caption("API VALUE · TODAY")
+            caption(L("API VALUE · TODAY"))
             if u.days.isEmpty {
                 HStack(spacing: 10) {
                     Spinner(size: 22, width: 3)
-                    caption("SCANNING LOGS")
+                    caption(L("SCANNING LOGS"))
                 }
                 .frame(height: 40)
             } else {
@@ -748,7 +2038,10 @@ struct ExpandedView: View {
                     .foregroundStyle(LinearGradient(colors: neon, startPoint: .leading, endPoint: .trailing))
                     .shadow(color: neon[0].opacity(0.45), radius: 10)
             }
-            HStack(spacing: 16) { mini("7D", u.week); mini("30D", u.month) }
+            ViewThatFits { // long currencies (RSD, HUF) stack instead of truncating
+                HStack(spacing: 16) { mini("7D", u.week); mini("30D", u.month) }
+                VStack(alignment: .leading, spacing: 3) { mini("7D", u.week); mini("30D", u.month) }
+            }
             Chart(u.days) { d in
                 AreaMark(x: .value("Day", d.id, unit: .day), y: .value("$", shown ? d.cost : 0))
                     .interpolationMethod(.catmullRom)
@@ -762,7 +2055,7 @@ struct ExpandedView: View {
             .chartYScale(domain: 0...(maxV * 1.15))
             .shadow(color: neon[1].opacity(0.6), radius: 6)
             .frame(height: 58)
-            caption("LAST 14 DAYS")
+            caption(L("LAST 14 DAYS"))
         }
         .frame(width: 168, alignment: .leading)
     }
@@ -770,14 +2063,14 @@ struct ExpandedView: View {
     func mini(_ label: String, _ v: Double) -> some View {
         HStack(spacing: 5) {
             caption(label)
-            Text(money(v)).font(jb(12, .semibold)).monospacedDigit().foregroundStyle(.white.opacity(0.85))
+            Text(money(v)).font(jb(12, .semibold)).monospacedDigit().foregroundStyle(Color.primary.opacity(0.85))
         }
     }
 
     func projects(_ u: Usage) -> some View {
         let top = Array(u.projects.prefix(5)), maxV = max(top.first?.value ?? 1, 0.0001)
         return VStack(alignment: .leading, spacing: 9) {
-            caption("PROJECTS · 30D")
+            caption(L("PROJECTS · 30D"))
             if top.isEmpty {
                 ForEach([120, 90, 110, 70, 100], id: \.self) { w in
                     VStack(alignment: .leading, spacing: 6) {
@@ -790,14 +2083,14 @@ struct ExpandedView: View {
             ForEach(top) { r in
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text(r.id).lineLimit(1).foregroundStyle(.white.opacity(0.88))
+                        Text(r.id).lineLimit(1).foregroundStyle(Color.primary.opacity(0.88))
                         Spacer()
-                        Text(money(r.value)).monospacedDigit().foregroundStyle(.white.opacity(0.5))
+                        Text(money(r.value)).monospacedDigit().foregroundStyle(Color.primary.opacity(0.5))
                     }
                     .font(jb(11.5, .medium))
                     GeometryReader { g in
                         ZStack(alignment: .leading) {
-                            Capsule().fill(.white.opacity(0.06))
+                            Capsule().fill(Color.primary.opacity(0.06))
                             Capsule().fill(LinearGradient(colors: neon, startPoint: .leading, endPoint: .trailing))
                                 .frame(width: max(3, g.size.width * (shown ? r.value / maxV : 0)))
                                 .shadow(color: neon[1].opacity(0.7), radius: 4)

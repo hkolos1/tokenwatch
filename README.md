@@ -17,36 +17,70 @@ A macOS notch app that shows your live Claude plan limits, predicts when you wil
 
 ## Features
 
-- **Lives in the notch.** No Dock icon, no menu bar item, no window. Two small rings sit in black "wings" on either side of the notch: the 5-hour session on the left, the weekly limit on the right.
-- **Hover to expand.** The island springs open below the menu bar into a full panel. A narrow neck hugs the notch, so the menu bar icons next to it stay visible.
+**In the notch**
+- **Lives in the notch.** No Dock icon, no window. Two small rings sit in black "wings" on either side of the notch: the 5-hour session on the left, the weekly limit on the right. Prefer the menu bar? Switch to a status item with a popover in Settings.
+- **Hover to expand.** The island springs open into a Liquid Glass panel. A narrow neck hugs the notch, so the menu bar icons next to it stay visible.
+- **Dynamic Island moments.** The island drops a one-line strip when an agent finishes a turn (`Done · project · cost · time`), when a limit window resets, and, with the optional Claude Code hook, when Claude is waiting for you. While Claude waits, the glow pulses orange until work resumes.
+- **Breathes while an agent works.** The glow breathes gently while a Claude Code session is writing, and pulses when a limit is in danger. Its colour comes from your wallpaper.
+
+**Limits and money**
 - **Live limits.** Reads the same usage data as Claude Code's `/usage`, refreshed every minute.
 - **Pace forecast.** Projects your usage at reset and tells you when you will hit the limit at your current pace. A faint arc on each ring shows where you are heading.
-- **API value.** Prices every Claude Code request in your local logs at list API rates: today, 7 days, 30 days, a 14-day chart, and a breakdown by project and by model.
-- **Ambient glow.** The glow under the island takes its colour from your wallpaper and pulses when a limit is in danger.
-- **Honest freshness.** The last update time is always shown, with loading spinners and skeletons while data arrives.
-- **Private by design.** No accounts, no analytics, no telemetry. The only network call goes to Anthropic.
+- **Multiple accounts, found automatically.** Every Claude Code login (`~/.claude`, `~/.claude-work`, …) is picked up from the keychain. The panel gets a tab per account plus "all"; the wings show whichever account is closest to its limit.
+- **API value.** Prices every Claude Code request in your local logs at list API rates: today, 7 days, 30 days, a 14-day chart, by project and by model, plus the live session ticking up as you work.
+- **Your currency.** USD, EUR, BAM, RSD, MKD, ALL and the rest of Europe, at the day's ECB reference rate.
+- **Weekly recap.** One click saves a shareable PNG card of your week to Downloads.
+
+**Around it**
+- **Limit alerts** at 80% and 95% of each window, once per window.
+- **Siri, Shortcuts and Spotlight.** "How much Claude is left in TokenWatch" answers with your session and weekly limits.
+- **Hidden from screen sharing.** You see the island; Teams, Zoom, recordings and screenshots don't.
+- **Hides in fullscreen** apps and videos, follows light and dark mode, speaks English and Bosnian.
+- **Private by design.** No accounts, no analytics, no telemetry. See [Privacy](#privacy).
 
 <p align="center">
   <img src="docs/images/collapsed.png" alt="Collapsed: two rings in the wings beside the notch" width="720">
 </p>
 
 <p align="center">
-  <img src="docs/images/panel.png" alt="Expanded panel: weekly and session rings, API value, 14-day chart, projects and models" width="720">
+  <img src="docs/images/panel.png" alt="Expanded Liquid Glass panel: account tabs, weekly and session rings, API value, 14-day chart, projects, live session and models" width="720">
 </p>
 
-<p align="center"><sub>Collapsed and expanded, shown with demo data (<code>--demo</code>).</sub></p>
+<p align="center">
+  <img src="docs/images/peek.png" alt="A strip drops out of the notch: Claude needs you · api-gateway" width="560">
+</p>
+
+<p align="center"><sub>Collapsed, expanded and a notch strip, shown with demo data (<code>--demo</code>).</sub></p>
+
+<table>
+<tr>
+<td width="40%"><img src="docs/images/settings.png" alt="Settings window with glass cards: appearance, language, notch or menu bar, currency, alerts, Claude Code hook, screen sharing, launch at login"></td>
+<td><img src="docs/images/recap.png" alt="Weekly recap card: API value for 7 days, change vs last week, daily bars, top projects, streak, active days, tokens and top model"></td>
+</tr>
+<tr>
+<td align="center"><sub>Settings, opened by launching the app from Finder</sub></td>
+<td align="center"><sub>Weekly recap PNG</sub></td>
+</tr>
+</table>
 
 ## How it works
 
 ```mermaid
 flowchart TD
-    K["Keychain<br/>Claude Code OAuth token"] --> U["api.anthropic.com/api/oauth/usage<br/>every 60 s"]
-    U --> L["Limits<br/>5h session, weekly, per-model weekly"]
-    J["~/.claude/projects/**/*.jsonl<br/>every 5 min, cached by mtime"] --> P["Parser<br/>dedupe by message + request id"]
+    K["Keychain<br/>one Claude Code login per profile"] --> U["api.anthropic.com/api/oauth/usage<br/>every 60 s per account"]
+    U --> L["Limits<br/>5h session, weekly"]
+    L --> A["Alerts at 80% / 95%<br/>reset strip"]
+    J["&lt;profile&gt;/projects/**/*.jsonl<br/>new lines only, every 60 s"] --> P["Parser<br/>dedupe by message + request id"]
     P --> C["Cost at list API prices<br/>input, output, cache read, cache write 5m / 1h"]
+    J --> S["Live session, every 3 s<br/>turn ends on stop_reason end_turn"]
+    H["Claude Code Notification hook<br/>tokenwatch://attention"] --> N["Claude needs you"]
+    X["ECB eurofxref, daily<br/>only for non-USD"] --> C
     W["Desktop wallpaper<br/>strip around the notch"] --> G["Glow colour"]
-    L --> I["Notch island"]
+    L --> I["Notch island or menu bar"]
+    A --> I
     C --> I
+    S --> I
+    N --> I
     G --> I
 ```
 
@@ -59,6 +93,7 @@ flowchart TD
 | Rings, forecast | Current 5h and 7-day windows | Live usage endpoint |
 | API value | Today, 7 days, 30 days, 14-day chart | Local logs |
 | Projects, models | Last 30 days | Local logs, grouped by working directory and model |
+| Live session | Newest session written in the last 2 min, subagents included | Local logs |
 
 > [!NOTE]
 > The usage endpoint is the one Claude Code itself uses. It is undocumented and may change without notice.
@@ -68,13 +103,14 @@ flowchart TD
 | | |
 |---|---|
 | **Language** | Swift 6 (Swift 5 language mode), single source file |
-| **UI** | SwiftUI hosted in a borderless, non-activating `NSPanel` above the menu bar |
+| **UI** | SwiftUI hosted in a borderless, non-activating `NSPanel` above the menu bar, Liquid Glass (`glassEffect`) on macOS 26+, material below |
 | **Charts** | Swift Charts |
 | **Animation** | Custom animatable `Shape` for the island, `TimelineView` for spinners and pulse |
 | **Wallpaper colour** | `NSWorkspace.desktopImageURL`, ImageIO thumbnail, saturation-weighted average |
-| **Auth** | `/usr/bin/security` reads the Claude Code credentials from the login keychain |
+| **Auth** | `/usr/bin/security` reads the Claude Code credentials from the login keychain, per profile |
+| **System** | `UserNotifications` for alerts, App Intents for Siri and Shortcuts, `SMAppService` for launch at login |
 | **Font** | [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), bundled via `ATSApplicationFontsPath` |
-| **Build** | Swift Package Manager plus `build.sh`, which assembles and ad-hoc signs the `.app` |
+| **Build** | Swift Package Manager plus `build.sh`, which assembles the `.app`, generates App Intents metadata and ad-hoc signs it |
 | **Dependencies** | None |
 
 ## Requirements
@@ -84,7 +120,7 @@ flowchart TD
 | macOS | 14 or later |
 | Mac | A notched MacBook. On other displays the island sits at the top centre of the screen |
 | Claude | Claude Code logged in with a Claude plan, so the OAuth token exists in the keychain |
-| To build | Xcode Command Line Tools with Swift 6 |
+| To build | Swift 6. Full Xcode for Siri and Shortcuts (the App Intents metadata tool ships only with Xcode); without it the build still works, minus Siri |
 
 ## Install from source
 
@@ -97,34 +133,63 @@ open TokenWatch.app
 
 `build.sh` runs a release `swift build`, assembles `TokenWatch.app` with the font and icon, and ad-hoc signs it. Move the app to `/Applications` if you want to keep it.
 
-On first launch macOS may ask whether `security` can access the "Claude Code-credentials" keychain item. Choose **Always Allow**.
+On first launch macOS may ask whether `security` can access the "Claude Code-credentials" keychain item. Choose **Always Allow**. Launching the app from Finder opens Settings; launched at login it starts quietly.
+
+### More accounts
+
+Each extra Claude account is a Claude Code profile with its own config dir. Log in once and TokenWatch finds it within a minute:
+
+```sh
+alias claude-work='CLAUDE_CONFIG_DIR=~/.claude-work claude'
+claude-work   # then /login with the second account
+```
+
+### Optional setup
+
+- **Alerts:** allow TokenWatch in System Settings › Notifications if macOS does not ask.
+- **Menu bar mode:** allow TokenWatch in System Settings › Menu Bar; macOS hides new status items until you do.
+- **"Claude needs you":** turn on *Ping when Claude needs you* in Settings. It adds a `Notification` hook to each profile's `settings.json` (a `settings.json.tokenwatch.bak` copy is kept) and removes it again when you turn it off.
 
 ## Development
 
 | Flag | What it does |
 |---|---|
-| `--dump` | Prints today / 7d / 30d cost, top projects, models, wallpaper glow and live limits to stdout, then exits |
+| `--dump` | Prints accounts, cost per account, the live session, wallpaper glow and live limits to stdout, then exits |
 | `--pin` | Keeps the panel expanded, useful for screenshots and UI work |
-| `--demo` | Uses fake but plausible data, used for the images in this README |
+| `--demo` | Uses fake but plausible data (two accounts), used for the images in this README |
+| `--recap` | Writes the weekly recap PNG to Downloads, then exits |
+| `--hook on\|off` | Installs or removes the Claude Code Notification hook in every profile, then exits |
+| `TW_DIR=<dir>` | Points `--dump` and `--hook` at one profile dir instead of the discovered ones |
+
+`tests/check.sh` builds a debug binary and checks log pricing, turn detection and the hook installer against a throwaway profile.
 
 ```sh
 ./TokenWatch.app/Contents/MacOS/TokenWatch --dump
 ./TokenWatch.app/Contents/MacOS/TokenWatch --demo --pin
+./tests/check.sh
 ```
 
 ```
-Sources/TokenWatch.swift   Models, log scanner, live limits, notch window and views
+Sources/TokenWatch.swift   Models, accounts, log scanner, limits, currency, alerts, intents, notch window and views
 Fonts/                     JetBrains Mono (OFL)
 design/                    App icon source (fuel-gauge.html), banner and icon explorations
 docs/images/               README images
-build.sh                   Build and bundle TokenWatch.app
+build.sh                   Build and bundle TokenWatch.app, incl. App Intents metadata
+tests/check.sh             Smoke test with a throwaway profile
 ```
 
 To regenerate the app icon, open `design/fuel-gauge.html?export` in Chrome to get the 1024 px render, then build the `.icns` with `iconutil`.
 
 ## Privacy
 
-TokenWatch has no accounts, analytics or telemetry. It reads your Claude Code token from the keychain only to call Anthropic's usage endpoint, and reads your local Claude Code logs to compute costs. Nothing is written to disk and nothing leaves your Mac except that one request to `api.anthropic.com`.
+TokenWatch has no accounts, analytics or telemetry. It never stores or refreshes tokens: Claude Code keeps them fresh, TokenWatch only reads them.
+
+| | |
+|---|---|
+| **Network** | `api.anthropic.com` for your limits. Exchange rates from the ECB (and open.er-api.com for RSD, MKD, ALL) only when you pick a currency other than USD |
+| **Reads** | Claude Code tokens in the keychain, Claude Code logs and `.claude.json` (plan type only, never your email) in each profile |
+| **Writes** | Its own preferences, the recap PNG when you ask for one, and the hook in `settings.json` only if you turn it on |
+| **Screen** | The island is excluded from screen sharing and recordings by default |
 
 ## Brand
 
