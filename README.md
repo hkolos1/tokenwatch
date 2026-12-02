@@ -29,10 +29,14 @@ A macOS notch app that shows your live Claude plan limits, predicts when you wil
 - **Multiple accounts, found automatically.** Every Claude Code login (`~/.claude`, `~/.claude-work`, …) is picked up from the keychain. The panel gets a tab per account plus "all"; the wings show whichever account is closest to its limit.
 - **API value.** Prices every Claude Code request in your local logs at list API rates: today, 7 days, 30 days, a 14-day chart, by project and by model, plus the live session ticking up as you work.
 - **Your currency.** USD, EUR, BAM, RSD, MKD, ALL and the rest of Europe, at the day's ECB reference rate.
-- **Weekly recap.** One click saves a shareable PNG card of your week to Downloads.
+- **When you work.** Today's spend by hour next to a 30-day weekday × hour heatmap. Off in Settings if you want the compact panel.
+- **Weekly recap and CSV.** One click saves a shareable PNG card of your week, another exports 30 days as CSV (day × account × project × model).
 
 **Around it**
 - **Limit alerts** at 80% and 95% of each window, once per window.
+- **⌥⌘T from anywhere** opens the panel and keeps it open.
+- **Polite polling.** Every 30 s near a limit, 60 s otherwise, and it backs off on HTTP 429 instead of hammering the endpoint.
+- **First-run tour** shows the accounts it found and the few permissions worth granting.
 - **Siri, Shortcuts and Spotlight.** "How much Claude is left in TokenWatch" answers with your session and weekly limits.
 - **Hidden from screen sharing.** You see the island; Teams, Zoom, recordings and screenshots don't.
 - **Hides in fullscreen** apps and videos, follows light and dark mode, speaks English and Bosnian.
@@ -61,6 +65,14 @@ A macOS notch app that shows your live Claude plan limits, predicts when you wil
 <td align="center"><sub>Settings, opened by launching the app from Finder</sub></td>
 <td align="center"><sub>Weekly recap PNG</sub></td>
 </tr>
+<tr>
+<td><img src="docs/images/onboarding.png" alt="First-run tour, step 1: hover the notch, ⌥⌘T keeps it open, live, local, private"></td>
+<td></td>
+</tr>
+<tr>
+<td align="center"><sub>First-run tour</sub></td>
+<td></td>
+</tr>
 </table>
 
 ## How it works
@@ -68,7 +80,7 @@ A macOS notch app that shows your live Claude plan limits, predicts when you wil
 ```mermaid
 flowchart TD
     K["Keychain<br/>one Claude Code login per profile"] --> U["api.anthropic.com/api/oauth/usage<br/>every 60 s per account"]
-    U --> L["Limits<br/>5h session, weekly"]
+    U --> L["Limits<br/>5h session, weekly<br/>30 / 60 s, backoff on 429"]
     L --> A["Alerts at 80% / 95%<br/>reset strip"]
     J["&lt;profile&gt;/projects/**/*.jsonl<br/>new lines only, every 60 s"] --> P["Parser<br/>dedupe by message + request id"]
     P --> C["Cost at list API prices<br/>input, output, cache read, cache write 5m / 1h"]
@@ -158,10 +170,12 @@ claude-work   # then /login with the second account
 | `--pin` | Keeps the panel expanded, useful for screenshots and UI work |
 | `--demo` | Uses fake but plausible data (two accounts), used for the images in this README |
 | `--recap` | Writes the weekly recap PNG to Downloads, then exits |
+| `--csv` | Prints 30 days of usage as CSV (USD) to stdout, then exits |
+| `--onboarding` | Opens the first-run tour even if you have seen it |
 | `--hook on\|off` | Installs or removes the Claude Code Notification hook in every profile, then exits |
 | `TW_DIR=<dir>` | Points `--dump` and `--hook` at one profile dir instead of the discovered ones |
 
-`tests/check.sh` builds a debug binary and checks log pricing, turn detection and the hook installer against a throwaway profile.
+`tests/check.sh` builds a debug binary and checks log pricing, turn detection, CSV export and the hook installer against a throwaway profile.
 
 ```sh
 ./TokenWatch.app/Contents/MacOS/TokenWatch --dump

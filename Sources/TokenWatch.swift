@@ -1,4 +1,5 @@
 import AppIntents
+import Carbon.HIToolbox
 import Charts
 import CryptoKit
 import ImageIO
@@ -32,6 +33,7 @@ struct Provider {
     var limits: [Limit]
     var note: String?
     var updated: Date?
+    var retryAfter: TimeInterval? // set on HTTP 429: server's Retry-After, if it sent one, else 0
 }
 
 struct Row: Identifiable {
@@ -51,6 +53,8 @@ struct Usage {
     var models: [Row] = []
     var weekProjects: [Row] = []
     var weekModels: [Row] = []
+    var hours = [Double](repeating: 0, count: 24)                                      // today, by hour
+    var heat = [[Double]](repeating: [Double](repeating: 0, count: 24), count: 7)       // 30 days, Monday-first × hour
 }
 
 /// The Claude Code session written to most recently (subagents included).
@@ -151,13 +155,34 @@ let bs: [String: String] = [
     // limits
     "No Claude Code login found in Keychain": "Nema Claude Code prijave u Keychainu",
     "Token expired, open Claude Code (%@) once": "Token istekao, otvori Claude Code (%@)",
-    "HTTP error %d": "HTTP greška %d", "Extra usage spent: %@": "Dodatna potrošnja: %@",
+    "HTTP error %d": "HTTP greška %d", "Rate limited, retrying in %@": "Previše zahtjeva, ponovo za %@", "Extra usage spent: %@": "Dodatna potrošnja: %@",
     "SYNCING": "UČITAVA", "WEEK": "SEDMICA", "5H": "5H",
     "reset": "resetovano", "resets %@": "reset %@", "resets in %@": "reset za %@",
     "pace: warming up": "tempo: tek počinje", "limit hit %@": "limit pun %@", "~%d%% by reset": "~%d%% do reseta",
     // panel
     "API VALUE · TODAY": "API IZNOS · DANAS", "SCANNING LOGS": "ČITAM LOGOVE", "LAST 14 DAYS": "ZADNJIH 14 DANA",
     "PROJECTS · 30D": "PROJEKTI · 30D", "MODELS · 30D": "MODELI · 30D", "all": "svi",
+    "Export CSV": "Izvoz u CSV", "30 days by day, account, project and model": "30 dana po danu, nalogu, projektu i modelu",
+    "Export": "Izvezi",
+    // onboarding
+    "Step %d of 3": "Korak %d od 3", "Back": "Nazad", "Next": "Dalje", "Start": "Kreni", "Welcome tour": "Uvod",
+    "Your Claude limits, in the notch.": "Tvoji Claude limiti, u notchu.",
+    "Hover the notch": "Pređi mišem preko notcha",
+    "The island opens below the menu bar. Move away and it tucks back in.": "Island se otvori ispod trake menija. Skloni miš i vrati se.",
+    "⌥⌘T keeps it open": "⌥⌘T ga drži otvorenim",
+    "Press again, or move the mouse in and out, to close it.": "Pritisni ponovo, ili uđi i izađi mišem, da ga zatvoriš.",
+    "Live, local, private": "Uživo, lokalno, privatno",
+    "Limits come from Anthropic, costs from your local Claude Code logs. Nothing else leaves your Mac.": "Limiti dolaze od Anthropica, troškovi iz lokalnih Claude Code logova. Ništa drugo ne napušta tvoj Mac.",
+    "Accounts found": "Pronađeni nalozi", "No Claude Code login yet": "Još nema Claude Code prijave",
+    "Run claude and /login, TokenWatch picks it up within a minute.": "Pokreni claude i /login, TokenWatch ga nađe za minutu.",
+    "More accounts?": "Još naloga?",
+    "Each one is a Claude Code profile. Log in once with it and it shows up as a tab:": "Svaki je zaseban Claude Code profil. Prijavi se jednom i pojavi se kao tab:",
+    "Copy": "Kopiraj", "Copied": "Kopirano", "A few extras": "Par dodataka", "Allow": "Dozvoli", "Open": "Otvori",
+    "Everything here lives in Settings too: open TokenWatch from Finder.": "Sve ovo je i u Postavkama: otvori TokenWatch iz Findera.",
+    "TokenWatch lives here · hover to open": "TokenWatch je ovdje · pređi mišem da otvoriš", "Keyboard shortcut": "Prečica",
+    "⌥⌘T opens the panel and keeps it open": "⌥⌘T otvara panel i drži ga otvorenim",
+    "TODAY · BY HOUR": "DANAS · PO SATIMA", "WHEN YOU WORK · 30D": "KAD RADIŠ · 30D",
+    "Activity timeline": "Aktivnost", "Today by hour and a 30-day heatmap": "Danas po satima i heatmap za 30 dana",
     "LIVE": "UŽIVO", "LAST SESSION": "ZADNJA SESIJA",
     "Refresh now": "Osvježi", "Save weekly recap PNG to Downloads": "Spremi sedmični pregled (PNG) u Downloads",
     "Settings": "Postavke", "Back to dashboard": "Nazad na pregled", "Quit TokenWatch": "Zatvori TokenWatch",
@@ -371,6 +396,7 @@ func fetchClaude(_ a: Account) async -> Provider {
     do {
         let (data, resp) = try await URLSession.shared.data(for: req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 429 { p.retryAfter = ((resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After")).flatMap(Double.init) ?? 0 }
         guard code == 200, let j = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             p.note = code == 401 ? L("Token expired, open Claude Code (%@) once", a.name) : L("HTTP error %d", code)
             return p
@@ -485,6 +511,40 @@ actor LogScanner {
                     turnCost: e.filter { $0.ts >= turnStart }.reduce(0) { $0 + $1.cost }, last: newest.mtime)
     }
 
+    /// Last 30 days as CSV, one row per day × account × project × model. Costs in USD, plus the display
+    /// currency at today's rate when it is not USD.
+    func csv(_ accounts: [Account], code: String, mul: Double) -> String {
+        let cutoff = Date().addingTimeInterval(-30 * 86400)
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        var rows: [[String]: (requests: Int, tokens: Double, cost: Double)] = [:]
+        for a in accounts {
+            var mine: [String: Entry] = [:] // dedupe like scan(): a resumed session repeats messages across files
+            for file in a.dir.map({ jsonlFiles($0.appendingPathComponent("projects")) }) ?? [] where file.mtime > cutoff {
+                mine.merge(entries(file)) { _, new in new }
+            }
+            for e in mine.values where e.ts > cutoff {
+                let k = [f.string(from: e.ts), a.name, e.project, e.model]
+                var r = rows[k] ?? (0, 0, 0)
+                r.requests += 1; r.tokens += e.tokens; r.cost += e.cost
+                rows[k] = r
+            }
+        }
+        // quote commas/quotes/newlines; defuse spreadsheet formulas (=, +, -, @) in names
+        func cell(_ s: String) -> String {
+            let t = s.first.map { "=+-@".contains($0) } == true ? "'" + s : s
+            return t.contains(where: { ",\"\n".contains($0) }) ? "\"" + t.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : t
+        }
+        let local = code == "USD" ? "" : ",cost_\(code.lowercased())"
+        var out = "date,account,project,model,requests,tokens,cost_usd\(local)\n"
+        for (k, r) in rows.sorted(by: { $0.key.lexicographicallyPrecedes($1.key) }) {
+            out += (k.map(cell) + ["\(r.requests)", String(format: "%.0f", r.tokens), String(format: "%.4f", r.cost)]
+                    + (local.isEmpty ? [] : [String(format: "%.4f", r.cost * mul)])).joined(separator: ",") + "\n"
+        }
+        return out
+    }
+
     func aggregate(_ all: [String: Entry]) -> Usage {
         let now = Date(), cutoff = now.addingTimeInterval(-30 * 86400), week = now.addingTimeInterval(-7 * 86400)
         let cal = Calendar.current, today = cal.startOfDay(for: now)
@@ -497,7 +557,8 @@ actor LogScanner {
             proj[e.project, default: 0] += e.cost
             mod[e.model, default: 0] += e.cost
             if e.ts > week { u.week += e.cost; u.weekTokens += e.tokens; wproj[e.project, default: 0] += e.cost; wmod[e.model, default: 0] += e.cost }
-            if e.ts > today { u.today += e.cost }
+            if e.ts > today { u.today += e.cost; u.hours[cal.component(.hour, from: e.ts)] += e.cost }
+            u.heat[(cal.component(.weekday, from: e.ts) + 5) % 7][cal.component(.hour, from: e.ts)] += e.cost
         }
         u.days = (0..<14).reversed().map { i in
             let d = cal.date(byAdding: .day, value: -i, to: today)!
@@ -524,6 +585,13 @@ enum Alerts {
     static let presenter = AlertPresenter()
     // a bare `swift build` binary has no bundle, and UNUserNotificationCenter traps without one
     static var available: Bool { Bundle.main.bundleIdentifier != nil }
+
+    /// Asks once; returns whether alerts may show. A previous "Don't Allow" makes this return false without asking.
+    static func request() async -> Bool {
+        guard available else { return false }
+        UNUserNotificationCenter.current().delegate = presenter
+        return (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
+    }
 
     static func setUp() {
         guard available, UserDefaults.standard.object(forKey: "alerts") as? Bool ?? true else { return }
@@ -664,6 +732,17 @@ final class Store: ObservableObject {
         objectWillChange.send()
     }
 
+    /// Writes the CSV to Downloads and shows it in Finder.
+    func exportCSV() async {
+        let text = await scanner.csv(accounts, code: fxCode, mul: fxMul)
+        guard let dir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first else { return }
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        let url = dir.appendingPathComponent("TokenWatch-\(f.string(from: Date())).csv")
+        guard (try? text.write(to: url, atomically: true, encoding: .utf8)) != nil else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
     /// Notes from the last fetch keep their old language until the next one; views redraw now.
     func languageChanged() { objectWillChange.send() }
 
@@ -691,7 +770,7 @@ final class Store: ObservableObject {
         Task { while true { await refreshFX(); try? await Task.sleep(for: .seconds(6 * 3600)) } }
         if CommandLine.arguments.contains("--demo") { loadDemo(); return }
         accounts = discoverAccounts()
-        Task { while true { await refreshLimits(); try? await Task.sleep(for: .seconds(60)) } }
+        Task { while true { await refreshLimits(); try? await Task.sleep(for: .seconds(15)) } } // per-account schedule decides
         // incremental reads make frequent passes cheap (~200 files: a few ms when nothing changed)
         Task { while true { await refreshUsage(); try? await Task.sleep(for: .seconds(60)) } }
         Task { while true { await refreshLive(); try? await Task.sleep(for: .seconds(3)) } }
@@ -721,6 +800,10 @@ final class Store: ObservableObject {
         u.weekProjects = u.projects.map { Row(id: $0.id, value: $0.value * 0.28) }
         u.weekModels = u.models
         u.weekTokens = 412e6
+        let shape: [Double] = [0, 0, 0, 0, 0, 0, 0, 0.1, 0.4, 1.4, 2.6, 3.1, 1.2, 0.9, 2.8, 3.4, 2.9, 2.2, 1.1, 0.4, 0.9, 1.3, 0.6, 0.1]
+        let hourNow = cal.component(.hour, from: now)
+        u.hours = shape.enumerated().map { $0.offset <= hourNow ? $0.element : 0 }
+        u.heat = (0..<7).map { d in shape.map { $0 * (d < 5 ? 1 : 0.25) * (0.8 + 0.1 * Double(d % 3)) } }
         usages = ["demo-main": u, "all": u]
         u.today = 6.10; u.week = 48.90; u.month = 171.30
         u.projects = [("billing-core", 98.20), ("merchant-portal", 73.10)].map { Row(id: $0.0, value: $0.1) }
@@ -731,11 +814,30 @@ final class Store: ObservableObject {
     }
 
     /// Rediscovers accounts each cycle, so a new `/login` shows up within a minute.
-    func refreshLimits() async {
+    private var nextFetch: [String: Date] = [:]
+    private var backoff: [String: TimeInterval] = [:]
+
+    /// Rediscovers accounts each pass, so a new `/login` shows up within a minute. Each account keeps its own
+    /// pace: every 30 s near a limit (≥ 80%), 60 s otherwise, and on HTTP 429 it waits for Retry-After or
+    /// backs off 2 → 4 → 8 → 15 min. `force` (the refresh button) ignores the schedule but not a 429 wait.
+    func refreshLimits(force: Bool = false) async {
         accounts = await Task.detached { discoverAccounts() }.value
-        for (i, a) in accounts.enumerated() {
-            if i > 0 { try? await Task.sleep(for: .seconds(1)) }
+        var first = true
+        for a in accounts {
+            let now = Date()
+            if let next = nextFetch[a.id], now < next, !force || backoff[a.id] != nil { continue }
+            if !first { try? await Task.sleep(for: .seconds(1)) }
+            first = false
             var p = await fetchClaude(a)
+            if let wait = p.retryAfter {
+                let b = min(max(wait, (backoff[a.id] ?? 60) * 2), 900)
+                backoff[a.id] = b
+                nextFetch[a.id] = Date().addingTimeInterval(b)
+                p.note = L("Rate limited, retrying in %@", dur(Date().addingTimeInterval(b)))
+            } else {
+                backoff[a.id] = nil
+                nextFetch[a.id] = Date().addingTimeInterval(risk(a.id) >= 80 || p.limits.map(sev).max() ?? 0 >= 80 ? 30 : 60)
+            }
             if p.limits.isEmpty, let old = providers[a.id], !old.limits.isEmpty {
                 p.limits = old.limits
                 p.updated = old.updated
@@ -798,6 +900,10 @@ final class Store: ObservableObject {
 // MARK: - Notch window
 
 let bodySize = CGSize(width: 630, height: 322)
+let activityHeight: CGFloat = 80
+var showActivity: Bool { UserDefaults.standard.object(forKey: "activity") as? Bool ?? true }
+/// Panel body height; grows by one row when the activity timeline and heatmap are on.
+var bodyHeight: CGFloat { bodySize.height + (showActivity ? activityHeight : 0) }
 // ponytail: fixed wing; status item positions need Screen Recording permission to measure
 let wing: CGFloat = 50
 
@@ -850,6 +956,27 @@ func fullscreenWindow(on screen: NSScreen) -> Bool {
     }
 }
 
+// MARK: - Global shortcut
+
+nonisolated(unsafe) var hotKeyRef: EventHotKeyRef?
+nonisolated(unsafe) var hotKeyHandlerInstalled = false
+
+/// ⌥⌘T from any app. Carbon hot keys need no Accessibility permission, unlike a global key monitor.
+func setHotKey(_ on: Bool) {
+    if !hotKeyHandlerInstalled {
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { appDelegate?.togglePin() } }
+            return noErr
+        }, 1, &spec, nil, nil)
+        hotKeyHandlerInstalled = true
+    }
+    if let r = hotKeyRef { UnregisterEventHotKey(r); hotKeyRef = nil }
+    guard on else { return }
+    RegisterEventHotKey(UInt32(kVK_ANSI_T), UInt32(cmdKey | optionKey), EventHotKeyID(signature: OSType(0x5457_4154), id: 1),
+                        GetApplicationEventTarget(), 0, &hotKeyRef)
+}
+
 /// Lets clicks fall through to the status item button underneath.
 final class ClickThroughHost<V: View>: NSHostingView<V> {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -888,7 +1015,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var panel: NotchPanel!
     var timer: Timer?
     var wallKey = ""
-    let size = CGSize(width: bodySize.width + 80, height: bodySize.height + 90)
+    let size = CGSize(width: bodySize.width + 80, height: bodySize.height + activityHeight + 90) // fits the tallest body
 
     var settingsWindow: NSWindow?
     var launchedAtLogin = false
@@ -896,6 +1023,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var statusItem: NSStatusItem?
     var popover: NSPopover?
     var hiddenForFullscreen = false
+    var pinned = false
+    var pinVisited = false // pinned panel closes once the mouse has been in it and left
+
+    func togglePin() {
+        if menuBar { togglePopover(); return }
+        guard !hiddenForFullscreen else { return }
+        pinned.toggle()
+        pinVisited = false
+        withAnimation(.spring(response: 0.42, dampingFraction: 0.8)) { model.expanded = pinned }
+        panel.ignoresMouseEvents = !pinned
+    }
     var menuBar: Bool { UserDefaults.standard.string(forKey: "display") == "menubar" }
 
     /// Notch island or status item, per the "display" setting. Safe to call repeatedly.
@@ -924,7 +1062,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if popover == nil {
             let p = NSPopover()
             p.behavior = .transient
-            p.contentViewController = NSHostingController(rootView: ExpandedView(store: store).frame(width: bodySize.width, height: bodySize.height))
+            p.contentViewController = NSHostingController(rootView: ExpandedView(store: store).frame(width: bodySize.width, height: bodyHeight))
             popover = p
         }
         NSApp.activate(ignoringOtherApps: true)
@@ -950,24 +1088,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Finder double-click while running lands here; first launch calls it too.
+    var onboardingWindow: NSWindow?
+
+    /// Borderless-looking window with a transparent titlebar that sizes itself to its SwiftUI content.
+    func glassWindow<V: View>(_ title: String, _ view: V) -> NSWindow {
+        let w = NSWindow(contentRect: .zero, styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
+        w.title = title
+        w.titleVisibility = .hidden
+        w.titlebarAppearsTransparent = true
+        w.isMovableByWindowBackground = true
+        w.isOpaque = false
+        w.backgroundColor = .clear
+        w.isReleasedWhenClosed = false
+        let hc = NSHostingController(rootView: view)
+        hc.sizingOptions = [.preferredContentSize] // window follows content (e.g. the menu bar hint row)
+        w.contentViewController = hc
+        w.center()
+        return w
+    }
+
     func showSettings() {
-        if settingsWindow == nil {
-            let w = NSWindow(contentRect: .zero, styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
-            w.title = "TokenWatch Settings"
-            w.titleVisibility = .hidden
-            w.titlebarAppearsTransparent = true
-            w.isMovableByWindowBackground = true
-            w.isOpaque = false
-            w.backgroundColor = .clear
-            w.isReleasedWhenClosed = false
-            let hc = NSHostingController(rootView: SettingsWindowView(store: store))
-            hc.sizingOptions = [.preferredContentSize] // window follows content (e.g. the menu bar hint row)
-            w.contentViewController = hc
-            w.center()
-            settingsWindow = w
-        }
+        if settingsWindow == nil { settingsWindow = glassWindow("TokenWatch Settings", SettingsWindowView(store: store)) }
         NSApp.activate(ignoringOtherApps: true)
         settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    func showOnboarding() {
+        settingsWindow?.close()
+        if onboardingWindow == nil { onboardingWindow = glassWindow("Welcome to TokenWatch", OnboardingView(store: store)) }
+        NSApp.activate(ignoringOtherApps: true)
+        onboardingWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    func finishOnboarding() {
+        UserDefaults.standard.set(true, forKey: "onboarded")
+        onboardingWindow?.close()
+        onboardingWindow = nil
+        if !menuBar { store.show(Peek(icon: "sparkles", text: L("TokenWatch lives here · hover to open"), tint: neon), seconds: 5) }
     }
 
     /// tokenwatch://attention?project=<name>, sent by the Claude Code Notification hook.
@@ -992,7 +1149,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ n: Notification) {
         appDelegate = self
-        if !CommandLine.arguments.contains("--demo") { Alerts.setUp() }
+        let onboarded = UserDefaults.standard.bool(forKey: "onboarded")
+        if !CommandLine.arguments.contains("--demo") && onboarded { Alerts.setUp() } // otherwise onboarding asks, with context
         applyAppearance(UserDefaults.standard.string(forKey: "appearance") ?? "system")
         panel = NotchPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false
@@ -1007,6 +1165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         place()
         applyDisplay()
         applyPrivacy()
+        setHotKey(UserDefaults.standard.object(forKey: "hotkey") as? Bool ?? true)
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.checkFullscreen() } }
         Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.refreshGlow() } }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -1019,7 +1178,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { try? await Task.sleep(for: .seconds(store.scanning ? 15 : 0.5)); exportRecap(store.usages["all"] ?? Usage(), label: ""); NSApp.terminate(nil) }
             return
         }
-        if CommandLine.arguments.count == 1 && launchedByUser { showSettings() }
+        if CommandLine.arguments.contains("--onboarding") || (CommandLine.arguments.count == 1 && launchedByUser && !onboarded) {
+            showOnboarding()
+        } else if CommandLine.arguments.count == 1 && launchedByUser {
+            showSettings()
+        }
         if CommandLine.arguments.contains("--pin") { model.expanded = true; panel.ignoresMouseEvents = false; return }
         // ponytail: 80ms mouse polling instead of tracking areas; needs no permissions, negligible CPU
         timer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
@@ -1058,9 +1221,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !menuBar, !hiddenForFullscreen else { return }
         let m = NSEvent.mouseLocation, pf = panel.frame, top = pf.maxY + 4
         let neck = NSRect(x: pf.midX - model.neckW / 2, y: pf.maxY - model.notchH - 2, width: model.neckW, height: model.notchH + 6)
-        let body = NSRect(x: pf.midX - bodySize.width / 2 - 12, y: top - model.notchH - bodySize.height - 16,
-                          width: bodySize.width + 24, height: bodySize.height + 14)
+        let body = NSRect(x: pf.midX - bodySize.width / 2 - 12, y: top - model.notchH - bodyHeight - 16,
+                          width: bodySize.width + 24, height: bodyHeight + 14)
         let inside = neck.contains(m) || (model.expanded && body.contains(m))
+        if pinned {
+            if inside { pinVisited = true; return }
+            if !pinVisited { return }
+            pinned = false
+        }
         guard inside != model.expanded else { return }
         withAnimation(.spring(response: 0.42, dampingFraction: 0.8)) { model.expanded = inside }
         panel.ignoresMouseEvents = !inside
@@ -1077,6 +1245,12 @@ struct TokenWatchApp: App {
         if let i = CommandLine.arguments.firstIndex(of: "--hook"), i + 1 < CommandLine.arguments.count {
             let on = CommandLine.arguments[i + 1] == "on"
             for a in accounts where a.dir != nil { print("\(a.name): \(setHook(a, on) ?? (on ? "hook on" : "hook off"))") }
+            exit(0)
+        }
+        if CommandLine.arguments.contains("--csv") { // headless: CSV to stdout, USD only
+            let sem = DispatchSemaphore(value: 0)
+            Task.detached { print(await LogScanner().csv(accounts, code: "USD", mul: 1), terminator: ""); sem.signal() }
+            sem.wait()
             exit(0)
         }
         guard CommandLine.arguments.contains("--dump") else { return }
@@ -1279,6 +1453,7 @@ struct NotchView: View {
     @ObservedObject var store: Store
     @ObservedObject var model: NotchModel
     @Environment(\.colorScheme) var scheme
+    @AppStorage("activity") private var activity = true // redraws the island when its height changes
 
     var body: some View {
         let worst = store.worst
@@ -1293,7 +1468,7 @@ struct NotchView: View {
         let peek = e ? nil : store.peek
         let shape = IslandShape(neckW: model.neckW, neckH: e || peek != nil ? model.notchH : model.notchH - 11,
                                 bodyW: e ? bodySize.width : peek != nil ? max(model.neckW, 470) : model.neckW,
-                                bodyH: e ? bodySize.height : peek != nil ? 40 : 11, radius: e ? 30 : peek != nil ? 20 : 11)
+                                bodyH: e ? bodyHeight : peek != nil ? 40 : 11, radius: e ? 30 : peek != nil ? 20 : 11)
         ZStack(alignment: .top) {
             TimelineView(.animation(paused: e || (alarm < 70 && !working && !needsYou))) { t in
                 let now = t.date.timeIntervalSinceReferenceDate
@@ -1356,7 +1531,7 @@ struct NotchView: View {
 
             if e {
                 ExpandedView(store: store)
-                    .frame(width: bodySize.width, height: bodySize.height)
+                    .frame(width: bodySize.width, height: bodyHeight)
                     .padding(.top, model.notchH)
                     .transition(.asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.92, anchor: .top)).animation(.easeOut(duration: 0.25).delay(0.08)),
                                             removal: .opacity.animation(.easeIn(duration: 0.1))))
@@ -1465,6 +1640,58 @@ func exportRecap(_ u: Usage, label: String) {
     NSWorkspace.shared.activateFileViewerSelecting([url])
 }
 
+/// Today's spend per hour beside a 30-day weekday × hour heatmap of when you work.
+struct ActivityRow: View {
+    let u: Usage
+
+    var body: some View {
+        let hourNow = Calendar.current.component(.hour, from: Date())
+        let maxH = max(u.hours.max() ?? 0, 0.0001), maxHeat = max(u.heat.flatMap { $0 }.max() ?? 0, 0.0001)
+        var cal = Calendar(identifier: .gregorian)
+        let _ = cal.locale = uiLocale
+        let days = Array(cal.veryShortWeekdaySymbols[1...] + cal.veryShortWeekdaySymbols[..<1]) // Monday first
+        HStack(alignment: .top, spacing: 26) {
+            VStack(alignment: .leading, spacing: 6) {
+                caption(L("TODAY · BY HOUR"))
+                HStack(alignment: .bottom, spacing: 2) {
+                    ForEach(0..<24, id: \.self) { h in
+                        let v = u.hours[h]
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(v > 0 ? AnyShapeStyle(LinearGradient(colors: [neon[1], neon[0]], startPoint: .bottom, endPoint: .top))
+                                        : AnyShapeStyle(Color.primary.opacity(h > hourNow ? 0.04 : 0.09)))
+                            .frame(height: max(3, 30 * v / maxH))
+                            .overlay(alignment: .bottom) { if h == hourNow { Circle().fill(neon[0]).frame(width: 3, height: 3).offset(y: 6) } }
+                            .shadow(color: v > 0 ? neon[1].opacity(0.4) : .clear, radius: 3)
+                            .help(String(format: "%02d:00  %@", h, money(v)))
+                    }
+                }
+                .frame(height: 30, alignment: .bottom)
+                HStack { ForEach(["00", "06", "12", "18", "24"], id: \.self) { Text($0); if $0 != "24" { Spacer() } } }
+                    .font(jb(8)).foregroundStyle(Color.primary.opacity(0.35)).padding(.top, 2)
+            }
+            .frame(width: 266)
+            VStack(alignment: .leading, spacing: 6) {
+                caption(L("WHEN YOU WORK · 30D"))
+                HStack(alignment: .top, spacing: 5) {
+                    VStack(spacing: 1.5) { ForEach(0..<7, id: \.self) { Text(days[$0]).frame(height: 5) } }
+                        .font(jb(6, .bold)).foregroundStyle(Color.primary.opacity(0.35))
+                    VStack(spacing: 1.5) {
+                        ForEach(0..<7, id: \.self) { d in
+                            HStack(spacing: 1.5) {
+                                ForEach(0..<24, id: \.self) { h in
+                                    let v = u.heat[d][h] / maxHeat
+                                    RoundedRectangle(cornerRadius: 1).fill(v > 0 ? neon[1].opacity(0.15 + 0.85 * v) : Color.primary.opacity(0.05))
+                                        .frame(height: 5)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Header icon: dim at rest; on hover it lifts into a glass bubble with the neon gradient and a glow.
 struct HeaderButton: View {
     @AppStorage("language") private var language = "system"
@@ -1568,6 +1795,8 @@ struct SettingsWindowView: View {
     @AppStorage("language") private var language = "system"
     @AppStorage("alerts") private var alerts = true
     @AppStorage("hideInShares") private var hideInShares = true
+    @AppStorage("activity") private var activity = true
+    @AppStorage("hotkey") private var hotkey = true
     @State private var blocked = false
     @State private var hookOn = false
     @State private var hookError: String?
@@ -1598,6 +1827,11 @@ struct SettingsWindowView: View {
                     }
                     .buttonStyle(.plain)
                 }
+                Divider().opacity(0.4)
+                row(L("Activity timeline"), L("Today by hour and a 30-day heatmap")) {
+                    Toggle("", isOn: $activity).toggleStyle(NeonToggle()).labelsHidden()
+                        .onChange(of: activity) { _, _ in appDelegate?.popover = nil } // popover is sized at creation
+                }
             }
             section(L("MONEY")) {
                 row(L("Currency"), store.currency == "USD" ? L("List API prices, no exchange rates fetched")
@@ -1616,6 +1850,14 @@ struct SettingsWindowView: View {
                     .buttonStyle(.plain)
                     .glass(Capsule(), interactive: true)
                     .popover(isPresented: $picker, arrowEdge: .bottom) { CurrencyPicker(store: store) { picker = false } }
+                }
+                Divider().opacity(0.4)
+                row(L("Export CSV"), L("30 days by day, account, project and model")) {
+                    Button { Task { await store.exportCSV() } } label: {
+                        Label(L("Export"), systemImage: "tablecells").font(jb(11.5, .semibold))
+                            .padding(.horizontal, 14).padding(.vertical, 7).contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain).glass(Capsule(), interactive: true)
                 }
             }
             section(L("SYSTEM")) {
@@ -1644,6 +1886,11 @@ struct SettingsWindowView: View {
                         .onChange(of: hideInShares) { _, _ in appDelegate?.applyPrivacy() }
                 }
                 Divider().opacity(0.4)
+                row(L("Keyboard shortcut"), L("⌥⌘T opens the panel and keeps it open")) {
+                    Toggle("", isOn: $hotkey).toggleStyle(NeonToggle()).labelsHidden()
+                        .onChange(of: hotkey) { _, on in setHotKey(on) }
+                }
+                Divider().opacity(0.4)
                 row(L("Launch at login"), loginError ?? L("Start quietly, no window")) {
                     Toggle("", isOn: Binding(get: { login }, set: { on in
                         loginError = setLaunchAtLogin(on)
@@ -1656,6 +1903,7 @@ struct SettingsWindowView: View {
                 Image(systemName: "lock.shield")
                 Text(L("No accounts, no telemetry. Your data stays on this Mac."))
                 Spacer()
+                Button(L("Welcome tour")) { appDelegate?.showOnboarding() }.font(jb(11, .semibold)).modifier(GlassButton())
                 Button(L("Quit")) { NSApp.terminate(nil) }.font(jb(11, .semibold)).modifier(GlassButton())
             }
             .font(jb(10.5)).foregroundStyle(.secondary)
@@ -1734,6 +1982,173 @@ struct SettingsWindowView: View {
         }
         .padding(3)
         .glass(Capsule())
+    }
+}
+
+/// First-launch tour: what TokenWatch is, which accounts it found, and the few things worth switching on.
+struct OnboardingView: View {
+    @ObservedObject var store: Store
+    @AppStorage("language") private var language = "system"
+    @State private var step = 0
+    @State private var notif: Bool? // nil = not asked yet in this tour
+    @State private var hookOn = false
+    @State private var login = SMAppService.mainApp.status == .enabled
+    @State private var copied = false
+    let grad = LinearGradient(colors: neon, startPoint: .leading, endPoint: .trailing)
+    let alias = "alias claude-work='CLAUDE_CONFIG_DIR=~/.claude-work claude'"
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            HStack(spacing: 14) {
+                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 52, height: 52)
+                    .shadow(color: neon[1].opacity(0.45), radius: 12, y: 4)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("TOKENWATCH").font(jb(18, .heavy)).tracking(5).foregroundStyle(grad)
+                    Text(L("Step %d of 3", step + 1)).font(jb(10.5)).foregroundStyle(.secondary)
+                }
+            }
+            Group {
+                switch step {
+                case 0: welcome
+                case 1: accounts
+                default: extras
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 250, alignment: .topLeading)
+            .transition(.asymmetric(insertion: .opacity.combined(with: .offset(x: 30)), removal: .opacity.combined(with: .offset(x: -30))))
+            .id(step)
+            HStack {
+                HStack(spacing: 6) {
+                    ForEach(0..<3, id: \.self) { i in
+                        Capsule().fill(i == step ? AnyShapeStyle(grad) : AnyShapeStyle(Color.primary.opacity(0.2)))
+                            .frame(width: i == step ? 22 : 7, height: 7)
+                    }
+                }
+                Spacer()
+                if step > 0 { Button(L("Back")) { go(-1) }.font(jb(11.5, .semibold)).modifier(GlassButton()) }
+                Button(step < 2 ? L("Next") : L("Start")) { step < 2 ? go(1) : appDelegate?.finishOnboarding() }
+                    .font(jb(11.5, .bold)).modifier(GlassButton()).keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(.horizontal, 28).padding(.bottom, 24).padding(.top, 44)
+        .frame(width: 560)
+        .background {
+            ZStack {
+                WindowBlur()
+                Circle().fill(neon[1].opacity(0.35)).frame(width: 340).blur(radius: 90).offset(x: 220, y: -200)
+                Circle().fill(neon[0].opacity(0.22)).frame(width: 300).blur(radius: 90).offset(x: -230, y: 220)
+            }
+            .ignoresSafeArea()
+        }
+        .task {
+            hookOn = store.accounts.contains(where: hookInstalled)
+            if await Alerts.blocked() { notif = false }
+        }
+    }
+
+    func go(_ d: Int) { withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { step += d } }
+
+    func card<C: View>(@ViewBuilder _ c: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 12) { c() }
+            .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+            .glass(RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+
+    func tip(_ icon: String, _ title: String, _ text: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: icon).font(.system(size: 15, weight: .semibold)).foregroundStyle(grad).frame(width: 22)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(jb(13, .semibold))
+                Text(text).font(jb(10.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    var welcome: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(L("Your Claude limits, in the notch.")).font(jb(17, .bold))
+            card {
+                tip("cursorarrow.motionlines", L("Hover the notch"), L("The island opens below the menu bar. Move away and it tucks back in."))
+                tip("command", L("⌥⌘T keeps it open"), L("Press again, or move the mouse in and out, to close it."))
+                tip("bolt.horizontal.circle", L("Live, local, private"), L("Limits come from Anthropic, costs from your local Claude Code logs. Nothing else leaves your Mac."))
+            }
+        }
+    }
+
+    var accounts: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(L("Accounts found")).font(jb(17, .bold))
+            card {
+                if store.accounts.isEmpty {
+                    tip("exclamationmark.triangle", L("No Claude Code login yet"), L("Run claude and /login, TokenWatch picks it up within a minute."))
+                }
+                ForEach(store.accounts) { a in
+                    HStack(spacing: 10) {
+                        Image(systemName: "person.crop.circle.fill").font(.system(size: 18)).foregroundStyle(grad)
+                        Text(a.name).font(jb(13, .semibold))
+                        if !a.plan.isEmpty { Text(a.plan).font(jb(10.5, .semibold)).padding(.horizontal, 8).padding(.vertical, 3).glass(Capsule()) }
+                        Spacer()
+                        Text(a.dir.map { "~/" + $0.lastPathComponent } ?? "").font(jb(10.5)).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            card {
+                tip("plus.circle", L("More accounts?"), L("Each one is a Claude Code profile. Log in once with it and it shows up as a tab:"))
+                HStack {
+                    Text(alias).font(jb(10)).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                    Spacer()
+                    Button(copied ? L("Copied") : L("Copy")) {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(alias, forType: .string)
+                        copied = true
+                    }
+                    .font(jb(10.5, .semibold)).modifier(GlassButton())
+                }
+            }
+        }
+    }
+
+    var extras: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(L("A few extras")).font(jb(17, .bold))
+            card {
+                HStack {
+                    tip("bell.badge", L("Limit alerts"), notif == false ? L("Blocked by macOS, allow in System Settings ↗") : L("Notify at 80% and 95%"))
+                    Spacer()
+                    if notif == true {
+                        Image(systemName: "checkmark.circle.fill").font(.system(size: 18)).foregroundStyle(grad)
+                    } else {
+                        Button(notif == false ? L("Open") : L("Allow")) {
+                            if notif == false {
+                                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier ?? "")")!)
+                            } else {
+                                Task { notif = await Alerts.request() }
+                            }
+                        }
+                        .font(jb(10.5, .semibold)).modifier(GlassButton())
+                    }
+                }
+                Divider().opacity(0.4)
+                HStack {
+                    tip("hand.raised", L("Ping when Claude needs you"), L("Adds a Notification hook to Claude Code"))
+                    Spacer()
+                    Toggle("", isOn: Binding(get: { hookOn }, set: { on in
+                        _ = store.accounts.compactMap { setHook($0, on) }
+                        hookOn = store.accounts.contains(where: hookInstalled)
+                    })).toggleStyle(NeonToggle()).labelsHidden()
+                }
+                Divider().opacity(0.4)
+                HStack {
+                    tip("power", L("Launch at login"), L("Start quietly, no window"))
+                    Spacer()
+                    Toggle("", isOn: Binding(get: { login }, set: { on in
+                        _ = setLaunchAtLogin(on)
+                        login = SMAppService.mainApp.status == .enabled
+                    })).toggleStyle(NeonToggle()).labelsHidden()
+                }
+            }
+            Text(L("Everything here lives in Settings too: open TokenWatch from Finder.")).font(jb(10.5)).foregroundStyle(.secondary)
+        }
     }
 }
 
@@ -1904,6 +2319,7 @@ struct ExpandedView: View {
     @State private var settings = false
     @State private var tab: String? // account id or "all"; nil = riskiest account
     @AppStorage("language") private var language = "system"
+    @AppStorage("activity") private var activity = true
 
     var body: some View {
         let sel = tab ?? store.worst?.id ?? "all"
@@ -1927,7 +2343,7 @@ struct ExpandedView: View {
                 Text(claude?.note ?? claude?.updated.map(ago) ?? L("offline")).font(jb(10))
                 HStack(spacing: 4) {
                     HeaderButton(icon: "arrow.clockwise", help: "Refresh now", spinning: store.scanning) {
-                        Task { await store.refreshLimits(); await store.refreshUsage() }
+                        Task { await store.refreshLimits(force: true); await store.refreshUsage() }
                     }
                     HeaderButton(icon: "square.and.arrow.up", help: "Save weekly recap PNG to Downloads") {
                         exportRecap(u, label: sel == "all" ? "all accounts" : store.accounts.count > 1 ? store.accounts.first { $0.id == sel }?.name ?? "" : "")
@@ -1948,6 +2364,7 @@ struct ExpandedView: View {
                     cost(u)
                     projects(u)
                 }
+                if activity { ActivityRow(u: u).frame(height: activityHeight - 16) }
 
                 HStack(spacing: 10) {
                     if let l = store.live {
