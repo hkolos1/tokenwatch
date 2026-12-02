@@ -97,7 +97,7 @@ final class Store: ObservableObject {
         u.weekTokens = 412e6
         let shape: [Double] = [0, 0, 0, 0, 0, 0, 0, 0.1, 0.4, 1.4, 2.6, 3.1, 1.2, 0.9, 2.8, 3.4, 2.9, 2.2, 1.1, 0.4, 0.9, 1.3, 0.6, 0.1]
         let hourNow = cal.component(.hour, from: now)
-        u.hours = shape.enumerated().map { $0.offset <= hourNow ? $0.element : 0 }
+        u.hours = hourNow < 12 ? shape : shape.enumerated().map { $0.offset <= hourNow ? $0.element : 0 } // a full day before noon, for screenshots
         u.heat = (0..<7).map { d in shape.map { $0 * (d < 5 ? 1 : 0.25) * (0.8 + 0.1 * Double(d % 3)) } }
         u.lastDay = cal.date(byAdding: .day, value: -1, to: today)
         u.lastDayCost = 12.40

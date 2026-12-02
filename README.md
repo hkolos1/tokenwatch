@@ -2,20 +2,142 @@
 
 <img src="docs/images/banner.jpg" width="100%" alt="TokenWatch: your Claude limits and spend, living in the MacBook notch.">
 
-<br>
+### Your Claude Code limits and spend, living in the MacBook notch.
 
-A macOS notch app that shows your live Claude plan limits, predicts when you will hit them, and turns your local Claude Code logs into a spend dashboard, all from a Dynamic Island–style panel around the MacBook notch.
+<a href="https://github.com/hkolos1/tokenwatch/releases/latest"><img src="https://img.shields.io/github/v/release/hkolos1/tokenwatch?label=Download&style=for-the-badge&color=9B6BFF&labelColor=1a1530" alt="Download"></a>
+<img src="https://img.shields.io/badge/macOS-14%2B-5EF2FF?style=for-the-badge&labelColor=1a1530" alt="macOS 14+">
+<img src="https://img.shields.io/badge/Apple%20Silicon-native-5EF2FF?style=for-the-badge&labelColor=1a1530" alt="Apple Silicon">
+<img src="https://img.shields.io/badge/telemetry-none-FFB13D?style=for-the-badge&labelColor=1a1530" alt="No telemetry">
+<img src="https://img.shields.io/badge/license-MIT-FF5FA2?style=for-the-badge&labelColor=1a1530" alt="MIT">
 
-<br>
+<br><br>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/stack-light.svg">
-  <img src="docs/images/stack-dark.svg" height="48" alt="macOS, Swift, GitHub, Bash">
+  <img src="docs/images/stack-dark.svg" height="48" alt="macOS, Swift, GitHub, Bash, SwiftUI, Liquid Glass, Siri, Shortcuts, Swift Charts, Keychain">
 </picture>
+
+<br><br>
+
+<img src="docs/images/island.gif" width="760" alt="Hovering the notch opens a Liquid Glass panel: weekly and session rings, API value, 14-day chart, projects, activity heatmap">
+
+<sub>Hover the notch, or press <b>⌥⌘T</b>. Demo data.</sub>
 
 </div>
 
-## Features
+## The notch, alive
+
+<p align="center">
+  <img src="docs/images/moments.gif" width="760" alt="Strips drop out of the notch: an agent finished, Claude needs you, a limit window reset with the ring draining and refilling">
+</p>
+<p align="center"><sub>An agent finishes · Claude is waiting for you · a limit resets. Quiet during Focus, invisible in screen shares.</sub></p>
+
+## Highlights
+
+<table>
+<tr>
+<td width="33%"><b>🎯 Live limits</b><br><sub>5-hour and weekly, with a "limit hit at" forecast</sub></td>
+<td width="33%"><b>👥 Every account</b><br><sub>All Claude Code logins, found on their own</sub></td>
+<td width="33%"><b>💸 What it's worth</b><br><sub>API value per day, project and model</sub></td>
+</tr>
+<tr>
+<td><b>⚡ Live session</b><br><sub>Cost ticking up while the agent works</sub></td>
+<td><b>✋ Claude needs you</b><br><sub>Orange pulse and a trackpad tap</sub></td>
+<td><b>⏳ Cache heads-up</b><br><sub>What the next reply costs after a break</sub></td>
+</tr>
+<tr>
+<td><b>🔥 Streaks & 🏆 achievements</b><br><sub>Ten of them, plus a Wrapped card</sub></td>
+<td><b>🗣️ Siri & Shortcuts</b><br><sub>"How much Claude is left?"</sub></td>
+<td><b>💶 Your currency</b><br><sub>EUR, BAM, RSD and the rest of Europe</sub></td>
+</tr>
+<tr>
+<td><b>🔒 Private</b><br><sub>No account, no telemetry, hidden in screen shares</sub></td>
+<td><b>🌗 Light, dark, Bosnian</b><br><sub>Follows macOS, or pick your own</sub></td>
+<td><b>🔋 Polite</b><br><sub>Backs off on 429, slows down in Low Power</sub></td>
+</tr>
+</table>
+
+## Gallery
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/panel.png" alt="Expanded panel in dark mode"></td>
+<td width="50%"><img src="docs/images/panel-light.png" alt="Expanded panel in light mode"></td>
+</tr>
+<tr><td align="center"><sub>Dark</sub></td><td align="center"><sub>Light</sub></td></tr>
+<tr><td colspan="2"><img src="docs/images/settings.png" alt="Settings window in two columns: look, spend and sharing, system"></td></tr>
+<tr><td colspan="2" align="center"><sub>Settings: gear in the panel, or open the app from Finder</sub></td></tr>
+<tr>
+<td><img src="docs/images/currency.png" alt="Currency picker: base, Balkan and European currencies with flags"></td>
+<td><img src="docs/images/siri.png" alt="Asking Siri how much Claude is left; TokenWatch answers with session and weekly limits"></td>
+</tr>
+<tr><td align="center"><sub>Currencies at the ECB rate</sub></td><td align="center"><sub>Siri · Spotlight · Shortcuts</sub></td></tr>
+<tr>
+<td><img src="docs/images/recap.png" alt="Weekly recap card"></td>
+<td><img src="docs/images/wrapped.png" alt="Wrapped year card with achievements"></td>
+</tr>
+<tr><td align="center"><sub>Weekly recap, one click</sub></td><td align="center"><sub>Wrapped, every December</sub></td></tr>
+<tr><td colspan="2"><img src="docs/images/onboarding.png" alt="Three-step first-run tour"></td></tr>
+<tr><td colspan="2" align="center"><sub>First-run tour</sub></td></tr>
+</table>
+
+## Install
+
+1. Download `TokenWatch-0.1.dmg` from [Releases](https://github.com/hkolos1/tokenwatch/releases/latest) and drag **TokenWatch** into **Applications**.
+2. Open it. macOS says it *could not verify TokenWatch is free of malware*. Click **Done**.
+3. Open **System Settings › Privacy & Security**, scroll to *"TokenWatch" was blocked*, click **Open Anyway** and confirm with your password.
+
+Prefer the terminal? This does steps 2 and 3 in one go:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/TokenWatch.app && open /Applications/TokenWatch.app
+```
+
+TokenWatch is ad-hoc signed, not notarized (that needs a paid Apple Developer account), so macOS asks once per version. Managed company Macs may block **Open Anyway**; then build from source below. Every notched MacBook is Apple Silicon, which is what the release targets.
+
+<details>
+<summary><b>Build from source</b></summary>
+
+```sh
+git clone https://github.com/hkolos1/tokenwatch.git
+cd tokenwatch
+./build.sh
+open TokenWatch.app
+```
+
+`build.sh` runs a release `swift build`, assembles `TokenWatch.app` with the font and icon, and ad-hoc signs it. Move the app to `/Applications` if you want to keep it. `./dmg.sh` builds the app and packs it into `TokenWatch-<version>.dmg` for sharing.
+
+On first launch macOS may ask whether `security` can access the "Claude Code-credentials" keychain item. Choose **Always Allow**. Launching the app from Finder opens Settings; launched at login it starts quietly.
+
+### More accounts
+
+Each extra Claude account is a Claude Code profile with its own config dir. Log in once and TokenWatch finds it within a minute:
+
+```sh
+alias claude-work='CLAUDE_CONFIG_DIR=~/.claude-work claude'
+claude-work   # then /login with the second account
+```
+
+### Optional setup
+
+- **Alerts:** allow TokenWatch in System Settings › Notifications if macOS does not ask.
+- **Menu bar mode:** allow TokenWatch in System Settings › Menu Bar; macOS hides new status items until you do.
+- **"Claude needs you":** turn on *Ping when Claude needs you* in Settings. It adds a `Notification` hook to each profile's `settings.json` (a `settings.json.tokenwatch.bak` copy is kept) and removes it again when you turn it off.
+</details>
+
+## Privacy
+
+TokenWatch has no accounts, analytics or telemetry. It never stores or refreshes tokens: Claude Code keeps them fresh, TokenWatch only reads them.
+
+| | |
+|---|---|
+| **Network** | `api.anthropic.com` for your limits. Exchange rates from the ECB (and open.er-api.com for RSD, MKD, ALL) only when you pick a currency other than USD |
+| **Reads** | Claude Code tokens in the keychain, Claude Code logs and `.claude.json` (plan type only, never your email) in each profile |
+| **Writes** | Its own preferences, daily totals in `~/Library/Application Support/TokenWatch/history.json` (cost, tokens, sessions, project and model names per day), PNG and CSV files when you ask for them, and the hook in `settings.json` only if you turn it on |
+| **Screen** | The island is excluded from screen sharing and recordings by default |
+
+<details>
+<summary><b>Every feature</b></summary>
 
 **In the notch**
 - **Lives in the notch.** No Dock icon, no window. Two small rings sit in black "wings" on either side of the notch: the 5-hour session on the left, the weekly limit on the right. Prefer the menu bar? Switch to a status item with a popover in Settings.
@@ -45,43 +167,10 @@ A macOS notch app that shows your live Claude plan limits, predicts when you wil
 - **Hidden from screen sharing.** You see the island; Teams, Zoom, recordings and screenshots don't.
 - **Hides in fullscreen** apps and videos, follows light and dark mode, speaks English and Bosnian.
 - **Private by design.** No accounts, no analytics, no telemetry. See [Privacy](#privacy).
+</details>
 
-<p align="center">
-  <img src="docs/images/collapsed.png" alt="Collapsed: two rings in the wings beside the notch" width="720">
-</p>
-
-<p align="center">
-  <img src="docs/images/panel.png" alt="Expanded Liquid Glass panel: account tabs, weekly and session rings, API value, 14-day chart, projects, live session and models" width="720">
-</p>
-
-<p align="center">
-  <img src="docs/images/peek.png" alt="A strip drops out of the notch: Claude needs you · api-gateway" width="560">
-</p>
-
-<p align="center"><sub>Collapsed, expanded and a notch strip, shown with demo data (<code>--demo</code>).</sub></p>
-
-<p align="center">
-  <img src="docs/images/settings.png" alt="Settings window in two columns: look, money, system" width="820">
-</p>
-<p align="center"><sub>Settings, opened from the gear in the panel or by launching the app from Finder</sub></p>
-
-<table>
-<tr>
-<td width="50%"><img src="docs/images/recap.png" alt="Weekly recap card: API value for 7 days, change vs last week, daily bars, top projects, streak, active days, tokens and top model"></td>
-<td width="50%"><img src="docs/images/onboarding.png" alt="First-run tour, step 1: hover the notch, ⌥⌘T keeps it open, live, local, private"></td>
-</tr>
-<tr>
-<td align="center"><sub>Weekly recap PNG</sub></td>
-<td align="center"><sub>First-run tour</sub></td>
-</tr>
-</table>
-
-<p align="center">
-  <img src="docs/images/wrapped.png" alt="Wrapped 2026 card: API value for the year, months, active days, longest streak, busiest day, peak hour, top projects and achievements" width="440">
-</p>
-<p align="center"><sub>Wrapped, from the 🎁 button in December or Settings any time</sub></p>
-
-## How it works
+<details>
+<summary><b>How it works</b></summary>
 
 ```mermaid
 flowchart TD
@@ -111,12 +200,14 @@ flowchart TD
 | Rings, forecast | Current 5h and 7-day windows | Live usage endpoint |
 | API value | Today, 7 days, 30 days, 14-day chart | Local logs |
 | Projects, models | Last 30 days | Local logs, grouped by working directory and model |
-| Live session | Newest session written in the last 2 min, subagents included | Local logs |
+| Live session | Newest session written in the last 3 h, subagents included | Local logs |
 
 > [!NOTE]
 > The usage endpoint is the one Claude Code itself uses. It is undocumented and may change without notice.
+</details>
 
-## Tech stack
+<details>
+<summary><b>Tech stack and requirements</b></summary>
 
 | | |
 |---|---|
@@ -131,58 +222,16 @@ flowchart TD
 | **Build** | Swift Package Manager plus `build.sh`, which assembles the `.app`, generates App Intents metadata and ad-hoc signs it |
 | **Dependencies** | None |
 
-## Requirements
-
 | | |
 |---|---|
 | macOS | 14 or later |
 | Mac | A notched MacBook. On other displays the island sits at the top centre of the screen |
 | Claude | Claude Code logged in with a Claude plan, so the OAuth token exists in the keychain |
 | To build | Swift 6. Full Xcode for Siri and Shortcuts (the App Intents metadata tool ships only with Xcode); without it the build still works, minus Siri |
+</details>
 
-## Install
-
-1. Download `TokenWatch-0.1.dmg` from [Releases](https://github.com/hkolos1/tokenwatch/releases/latest) and drag **TokenWatch** into **Applications**.
-2. Open it. macOS says it *could not verify TokenWatch is free of malware*. Click **Done**.
-3. Open **System Settings › Privacy & Security**, scroll to *"TokenWatch" was blocked*, click **Open Anyway** and confirm with your password.
-
-Prefer the terminal? This does steps 2 and 3 in one go:
-
-```sh
-xattr -dr com.apple.quarantine /Applications/TokenWatch.app && open /Applications/TokenWatch.app
-```
-
-TokenWatch is ad-hoc signed, not notarized (that needs a paid Apple Developer account), so macOS asks once per version. Managed company Macs may block **Open Anyway**; then build from source below. Every notched MacBook is Apple Silicon, which is what the release targets.
-
-## Install from source
-
-```sh
-git clone https://github.com/hkolos1/tokenwatch.git
-cd tokenwatch
-./build.sh
-open TokenWatch.app
-```
-
-`build.sh` runs a release `swift build`, assembles `TokenWatch.app` with the font and icon, and ad-hoc signs it. Move the app to `/Applications` if you want to keep it. `./dmg.sh` builds the app and packs it into `TokenWatch-<version>.dmg` for sharing.
-
-On first launch macOS may ask whether `security` can access the "Claude Code-credentials" keychain item. Choose **Always Allow**. Launching the app from Finder opens Settings; launched at login it starts quietly.
-
-### More accounts
-
-Each extra Claude account is a Claude Code profile with its own config dir. Log in once and TokenWatch finds it within a minute:
-
-```sh
-alias claude-work='CLAUDE_CONFIG_DIR=~/.claude-work claude'
-claude-work   # then /login with the second account
-```
-
-### Optional setup
-
-- **Alerts:** allow TokenWatch in System Settings › Notifications if macOS does not ask.
-- **Menu bar mode:** allow TokenWatch in System Settings › Menu Bar; macOS hides new status items until you do.
-- **"Claude needs you":** turn on *Ping when Claude needs you* in Settings. It adds a `Notification` hook to each profile's `settings.json` (a `settings.json.tokenwatch.bak` copy is kept) and removes it again when you turn it off.
-
-## Development
+<details>
+<summary><b>Development: flags, tests, layout</b></summary>
 
 | Flag | What it does |
 |---|---|
@@ -194,6 +243,7 @@ claude-work   # then /login with the second account
 | `--wrapped` | Writes the Wrapped card for this year to Downloads, then exits |
 | `--onboarding` | Opens the first-run tour even if you have seen it |
 | `--hook on\|off` | Installs or removes the Claude Code Notification hook in every profile, then exits |
+| `tokenwatch://toggle` | URL that opens or closes the panel (Raycast, Shortcuts, scripts) |
 | `TW_DIR=<dir>` | Points `--dump` and `--hook` at one profile dir instead of the discovered ones |
 
 `tests/check.sh` builds a debug binary and checks log pricing, turn detection, the standup line, streaks, CSV export and the hook installer against throwaway profiles.
@@ -228,17 +278,7 @@ tests/check.sh             Smoke test with a throwaway profile
 ```
 
 To regenerate the app icon, open `design/fuel-gauge.html?export` in Chrome to get the 1024 px render, then build the `.icns` with `iconutil`.
-
-## Privacy
-
-TokenWatch has no accounts, analytics or telemetry. It never stores or refreshes tokens: Claude Code keeps them fresh, TokenWatch only reads them.
-
-| | |
-|---|---|
-| **Network** | `api.anthropic.com` for your limits. Exchange rates from the ECB (and open.er-api.com for RSD, MKD, ALL) only when you pick a currency other than USD |
-| **Reads** | Claude Code tokens in the keychain, Claude Code logs and `.claude.json` (plan type only, never your email) in each profile |
-| **Writes** | Its own preferences, daily totals in `~/Library/Application Support/TokenWatch/history.json` (cost, tokens, sessions, project and model names per day), PNG and CSV files when you ask for them, and the hook in `settings.json` only if you turn it on |
-| **Screen** | The island is excluded from screen sharing and recordings by default |
+</details>
 
 ## Brand
 

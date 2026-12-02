@@ -247,6 +247,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// tokenwatch://attention?project=<name>, sent by the Claude Code Notification hook.
     func application(_ app: NSApplication, open urls: [URL]) {
+        // tokenwatch://toggle opens / closes the panel, same as ⌥⌘T (Raycast, Shortcuts, scripts)
+        if urls.contains(where: { $0.scheme == "tokenwatch" && $0.host == "toggle" }) { togglePin() }
         for u in urls where u.scheme == "tokenwatch" && u.host == "attention" {
             let project = URLComponents(url: u, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "project" }?.value
             store.needsYou(project.flatMap { $0.isEmpty ? nil : $0 } ?? "Claude Code")

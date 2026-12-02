@@ -35,6 +35,8 @@ struct NotchView: View {
                     shape.fill(.black).opacity(e ? 0 : 1)
                     if e {
                         Color.clear.glass(shape, tint: islandFill.opacity(0.45))
+                        // light glass over a dark window turns grey and washes out the neon; a milky layer keeps contrast
+                        if scheme == .light { shape.fill(islandFill.opacity(0.78)) }
                         // same brand glows as the settings window, caught inside the glass
                         ZStack {
                             RadialGradient(colors: [neon[1].opacity(0.22), .clear], center: .topTrailing, startRadius: 0, endRadius: 380)
