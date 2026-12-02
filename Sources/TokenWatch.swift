@@ -1909,112 +1909,122 @@ struct SettingsWindowView: View {
 
     let grad = LinearGradient(colors: neon, startPoint: .leading, endPoint: .trailing)
     var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev" }
+    let columnWidth: CGFloat = 470
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
             header
-            section(L("LOOK")) {
-                row(L("Appearance"), L("Follows macOS unless you pick one")) {
-                    segmented("appearance", [("system", L("System")), ("light", L("Light")), ("dark", L("Dark"))], $appearance) { applyAppearance($0) }
-                }
-                Divider().opacity(0.4)
-                row(L("Language"), L("Follows macOS unless you pick one")) {
-                    segmented("language", [("system", L("System")), ("en", "English"), ("bs", "Bosanski")], $language) { _ in appDelegate?.store.languageChanged() }
-                }
-                Divider().opacity(0.4)
-                row(L("Show in"), L(display == "menubar" ? "Menu bar icon, panel opens on click" : "Island around the notch, opens on hover")) {
-                    segmented("display", [("notch", L("Notch")), ("menubar", L("Menu bar"))], $display) { _ in appDelegate?.applyDisplay() }
-                }
-                if display == "menubar" {
-                    Button { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.ControlCenter-Settings.extension")!) } label: {
-                        Label(L("Not showing? Allow TokenWatch in System Settings › Menu Bar"), systemImage: "arrow.up.forward.app")
-                            .font(jb(10.5)).foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                }
-                Divider().opacity(0.4)
-                row(L("Activity timeline"), L("Today by hour and a 30-day heatmap")) {
-                    Toggle("", isOn: $activity).toggleStyle(NeonToggle()).labelsHidden()
-                        .onChange(of: activity) { _, _ in appDelegate?.popover = nil } // popover is sized at creation
-                }
-            }
-            section(L("MONEY")) {
-                row(L("Currency"), store.currency == "USD" ? L("List API prices, no exchange rates fetched")
-                    : fxCode == store.currency ? "1 USD = \(String(format: fxMul >= 10 ? "%.2f" : "%.4f", fxMul)) \(fxCode) · ECB \(store.fx?.day ?? "")"
-                    : L("Fetching today's rates…")) {
-                    Button { picker.toggle() } label: {
-                        HStack(spacing: 7) {
-                            Text(flag(store.currency)).font(.system(size: 15))
-                            Text(store.currency).font(jb(12, .bold))
-                            Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
-                                .rotationEffect(.degrees(picker ? 180 : 0))
+            // two columns: the single column grew taller than a laptop screen
+            HStack(alignment: .top, spacing: 20) {
+                VStack(alignment: .leading, spacing: 22) {
+                    section(L("LOOK")) {
+                        row(L("Appearance"), L("Follows macOS unless you pick one")) {
+                            segmented("appearance", [("system", L("System")), ("light", L("Light")), ("dark", L("Dark"))], $appearance) { applyAppearance($0) }
                         }
-                        .padding(.horizontal, 14).padding(.vertical, 7)
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .glass(Capsule(), interactive: true)
-                    .popover(isPresented: $picker, arrowEdge: .bottom) { CurrencyPicker(store: store) { picker = false } }
-                }
-                Divider().opacity(0.4)
-                row(L("Export CSV"), L("30 days by day, account, project and model")) {
-                    Button { Task { await store.exportCSV() } } label: {
-                        Label(L("Export"), systemImage: "tablecells").font(jb(11.5, .semibold))
-                            .padding(.horizontal, 14).padding(.vertical, 7).contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain).glass(Capsule(), interactive: true)
-                }
-            }
-            section(L("SYSTEM")) {
-                row(L("Limit alerts"), alerts && blocked ? L("Blocked by macOS, allow in System Settings ↗") : L("Notify at 80% and 95%")) {
-                    Toggle("", isOn: $alerts).toggleStyle(NeonToggle()).labelsHidden()
-                        .onChange(of: alerts) { _, on in if on { Alerts.setUp() } }
-                }
-                .onTapGesture {
-                    guard alerts && blocked else { return }
-                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier ?? "")")!)
-                }
-                .task(id: alerts) { blocked = await Alerts.blocked() }
-                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in Task { blocked = await Alerts.blocked() } }
-                Divider().opacity(0.4)
-                row(L("Ping when Claude needs you"), hookError ?? (hookOn ? L("Hook installed in %d profile(s)", store.accounts.filter(hookInstalled).count) : L("Adds a Notification hook to Claude Code"))) {
-                    Toggle("", isOn: Binding(get: { hookOn }, set: { on in
-                        hookError = store.accounts.compactMap { setHook($0, on) }.first
-                        hookOn = store.accounts.contains(where: hookInstalled)
-                    }))
-                    .toggleStyle(NeonToggle()).labelsHidden()
-                }
-                .onAppear { hookOn = store.accounts.contains(where: hookInstalled) }
-                Divider().opacity(0.4)
-                row(L("Hide from screen sharing"), L("You see it, Teams, Zoom and recordings don't")) {
-                    Toggle("", isOn: $hideInShares).toggleStyle(NeonToggle()).labelsHidden()
-                        .onChange(of: hideInShares) { _, _ in appDelegate?.applyPrivacy() }
-                }
-                Divider().opacity(0.4)
-                row(L("Quiet during Focus"), respectFocus && focusDenied ? L("Allow Focus status in System Settings ↗") : L("No notch strips while Focus or Do Not Disturb is on")) {
-                    Toggle("", isOn: $respectFocus).toggleStyle(NeonToggle()).labelsHidden()
-                        .onChange(of: respectFocus) { _, on in
-                            if on { INFocusStatusCenter.default.requestAuthorization { st in DispatchQueue.main.async { focusDenied = st == .denied } } }
+                        Divider().opacity(0.4)
+                        row(L("Language"), L("Follows macOS unless you pick one")) {
+                            segmented("language", [("system", L("System")), ("en", "English"), ("bs", "Bosanski")], $language) { _ in appDelegate?.store.languageChanged() }
                         }
+                        Divider().opacity(0.4)
+                        row(L("Show in"), L(display == "menubar" ? "Menu bar icon, panel opens on click" : "Island around the notch, opens on hover")) {
+                            segmented("display", [("notch", L("Notch")), ("menubar", L("Menu bar"))], $display) { _ in appDelegate?.applyDisplay() }
+                        }
+                        if display == "menubar" {
+                            Button { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.ControlCenter-Settings.extension")!) } label: {
+                                Label(L("Not showing? Allow TokenWatch in System Settings › Menu Bar"), systemImage: "arrow.up.forward.app")
+                                    .font(jb(10.5)).foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        Divider().opacity(0.4)
+                        row(L("Activity timeline"), L("Today by hour and a 30-day heatmap")) {
+                            Toggle("", isOn: $activity).toggleStyle(NeonToggle()).labelsHidden()
+                                .onChange(of: activity) { _, _ in appDelegate?.popover = nil } // popover is sized at creation
+                        }
+                    }
+                    section(L("MONEY")) {
+                        row(L("Currency"), store.currency == "USD" ? L("List API prices, no exchange rates fetched")
+                            : fxCode == store.currency ? "1 USD = \(String(format: fxMul >= 10 ? "%.2f" : "%.4f", fxMul)) \(fxCode) · ECB \(store.fx?.day ?? "")"
+                            : L("Fetching today's rates…")) {
+                            Button { picker.toggle() } label: {
+                                HStack(spacing: 7) {
+                                    Text(flag(store.currency)).font(.system(size: 15))
+                                    Text(store.currency).font(jb(12, .bold))
+                                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
+                                        .rotationEffect(.degrees(picker ? 180 : 0))
+                                }
+                                .padding(.horizontal, 14).padding(.vertical, 7)
+                                .contentShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .glass(Capsule(), interactive: true)
+                            .popover(isPresented: $picker, arrowEdge: .bottom) { CurrencyPicker(store: store) { picker = false } }
+                        }
+                        Divider().opacity(0.4)
+                        row(L("Export CSV"), L("30 days by day, account, project and model")) {
+                            Button { Task { await store.exportCSV() } } label: {
+                                Label(L("Export"), systemImage: "tablecells").font(jb(11.5, .semibold))
+                                    .padding(.horizontal, 14).padding(.vertical, 7).contentShape(Capsule())
+                            }
+                            .buttonStyle(.plain).glass(Capsule(), interactive: true)
+                        }
+                    }
                 }
-                .onAppear { focusDenied = INFocusStatusCenter.default.authorizationStatus == .denied }
-                .onTapGesture {
-                    guard respectFocus && focusDenied else { return }
-                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Focus")!)
+                .frame(width: columnWidth)
+                VStack(alignment: .leading, spacing: 22) {
+                    section(L("SYSTEM")) {
+                        row(L("Limit alerts"), alerts && blocked ? L("Blocked by macOS, allow in System Settings ↗") : L("Notify at 80% and 95%")) {
+                            Toggle("", isOn: $alerts).toggleStyle(NeonToggle()).labelsHidden()
+                                .onChange(of: alerts) { _, on in if on { Alerts.setUp() } }
+                        }
+                        .onTapGesture {
+                            guard alerts && blocked else { return }
+                            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier ?? "")")!)
+                        }
+                        .task(id: alerts) { blocked = await Alerts.blocked() }
+                        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in Task { blocked = await Alerts.blocked() } }
+                        Divider().opacity(0.4)
+                        row(L("Ping when Claude needs you"), hookError ?? (hookOn ? L("Hook installed in %d profile(s)", store.accounts.filter(hookInstalled).count) : L("Adds a Notification hook to Claude Code"))) {
+                            Toggle("", isOn: Binding(get: { hookOn }, set: { on in
+                                hookError = store.accounts.compactMap { setHook($0, on) }.first
+                                hookOn = store.accounts.contains(where: hookInstalled)
+                            }))
+                            .toggleStyle(NeonToggle()).labelsHidden()
+                        }
+                        .onAppear { hookOn = store.accounts.contains(where: hookInstalled) }
+                        Divider().opacity(0.4)
+                        row(L("Hide from screen sharing"), L("You see it, Teams, Zoom and recordings don't")) {
+                            Toggle("", isOn: $hideInShares).toggleStyle(NeonToggle()).labelsHidden()
+                                .onChange(of: hideInShares) { _, _ in appDelegate?.applyPrivacy() }
+                        }
+                        Divider().opacity(0.4)
+                        row(L("Quiet during Focus"), respectFocus && focusDenied ? L("Allow Focus status in System Settings ↗") : L("No notch strips while Focus or Do Not Disturb is on")) {
+                            Toggle("", isOn: $respectFocus).toggleStyle(NeonToggle()).labelsHidden()
+                                .onChange(of: respectFocus) { _, on in
+                                    if on { INFocusStatusCenter.default.requestAuthorization { st in DispatchQueue.main.async { focusDenied = st == .denied } } }
+                                }
+                        }
+                        .onAppear { focusDenied = INFocusStatusCenter.default.authorizationStatus == .denied }
+                        .onTapGesture {
+                            guard respectFocus && focusDenied else { return }
+                            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Focus")!)
+                        }
+                        Divider().opacity(0.4)
+                        row(L("Keyboard shortcut"), L("⌥⌘T opens the panel and keeps it open")) {
+                            Toggle("", isOn: $hotkey).toggleStyle(NeonToggle()).labelsHidden()
+                                .onChange(of: hotkey) { _, on in setHotKey(on) }
+                        }
+                        Divider().opacity(0.4)
+                        row(L("Launch at login"), loginError ?? L("Start quietly, no window")) {
+                            Toggle("", isOn: Binding(get: { login }, set: { on in
+                                loginError = setLaunchAtLogin(on)
+                                login = SMAppService.mainApp.status == .enabled
+                            }))
+                            .toggleStyle(NeonToggle()).labelsHidden()
+                        }
+                    }
                 }
-                Divider().opacity(0.4)
-                row(L("Keyboard shortcut"), L("⌥⌘T opens the panel and keeps it open")) {
-                    Toggle("", isOn: $hotkey).toggleStyle(NeonToggle()).labelsHidden()
-                        .onChange(of: hotkey) { _, on in setHotKey(on) }
-                }
-                Divider().opacity(0.4)
-                row(L("Launch at login"), loginError ?? L("Start quietly, no window")) {
-                    Toggle("", isOn: Binding(get: { login }, set: { on in
-                        loginError = setLaunchAtLogin(on)
-                        login = SMAppService.mainApp.status == .enabled
-                    }))
-                    .toggleStyle(NeonToggle()).labelsHidden()
-                }
+                .frame(width: columnWidth)
             }
             HStack(spacing: 8) {
                 Image(systemName: "lock.shield")
@@ -2026,7 +2036,7 @@ struct SettingsWindowView: View {
             .font(jb(10.5)).foregroundStyle(.secondary)
         }
         .padding(.horizontal, 28).padding(.bottom, 24).padding(.top, 44)
-        .frame(width: 580)
+        .frame(width: columnWidth * 2 + 20 + 56)
         .background {
             ZStack {
                 WindowBlur()
@@ -2065,7 +2075,7 @@ struct SettingsWindowView: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(jb(13, .semibold))
-                Text(subtitle).font(jb(10.5)).foregroundStyle(.secondary).lineLimit(1)
+                Text(subtitle).font(jb(10.5)).foregroundStyle(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
             control()

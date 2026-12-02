@@ -57,22 +57,19 @@ A macOS notch app that shows your live Claude plan limits, predicts when you wil
 
 <p align="center"><sub>Collapsed, expanded and a notch strip, shown with demo data (<code>--demo</code>).</sub></p>
 
+<p align="center">
+  <img src="docs/images/settings.png" alt="Settings window in two columns: look, money, system" width="820">
+</p>
+<p align="center"><sub>Settings, opened from the gear in the panel or by launching the app from Finder</sub></p>
+
 <table>
 <tr>
-<td width="40%"><img src="docs/images/settings.png" alt="Settings window with glass cards: appearance, language, notch or menu bar, currency, alerts, Claude Code hook, screen sharing, launch at login"></td>
-<td><img src="docs/images/recap.png" alt="Weekly recap card: API value for 7 days, change vs last week, daily bars, top projects, streak, active days, tokens and top model"></td>
+<td width="50%"><img src="docs/images/recap.png" alt="Weekly recap card: API value for 7 days, change vs last week, daily bars, top projects, streak, active days, tokens and top model"></td>
+<td width="50%"><img src="docs/images/onboarding.png" alt="First-run tour, step 1: hover the notch, ⌥⌘T keeps it open, live, local, private"></td>
 </tr>
 <tr>
-<td align="center"><sub>Settings, opened from the gear in the panel or by launching the app from Finder</sub></td>
 <td align="center"><sub>Weekly recap PNG</sub></td>
-</tr>
-<tr>
-<td><img src="docs/images/onboarding.png" alt="First-run tour, step 1: hover the notch, ⌥⌘T keeps it open, live, local, private"></td>
-<td></td>
-</tr>
-<tr>
 <td align="center"><sub>First-run tour</sub></td>
-<td></td>
 </tr>
 </table>
 
