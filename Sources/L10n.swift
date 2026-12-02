@@ -85,7 +85,7 @@ let bs: [String: String] = [
     "Menu bar icon, panel opens on click": "Ikona u traci menija, panel na klik",
     "Island around the notch, opens on hover": "Island oko notcha, otvara se na hover",
     "Not showing? Allow TokenWatch in System Settings › Menu Bar": "Ne vidi se? Dozvoli TokenWatch u System Settings › Menu Bar",
-    "MONEY": "NOVAC", "Currency": "Valuta", "List API prices, no exchange rates fetched": "API cjenovnik, kurs se ne preuzima",
+    "SPEND & SHARING": "POTROŠNJA I DIJELJENJE", "Currency": "Valuta", "List API prices, no exchange rates fetched": "API cjenovnik, kurs se ne preuzima",
     "Fetching today's rates…": "Preuzimam današnji kurs…",
     "SYSTEM": "SISTEM", "Limit alerts": "Upozorenja o limitu", "Notify at 80% and 95%": "Obavijest na 80% i 95%",
     "Blocked by macOS, allow in System Settings ↗": "macOS blokira, dozvoli u System Settings ↗",

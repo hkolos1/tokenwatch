@@ -93,31 +93,21 @@ struct SettingsWindowView: View {
                             Toggle("", isOn: $standup).toggleStyle(NeonToggle()).labelsHidden()
                         }
                     }
-                    section(L("MONEY")) {
-                        row(L("Currency"), store.currency == "USD" ? L("List API prices, no exchange rates fetched")
-                            : fxCode == store.currency ? "1 USD = \(String(format: fxMul >= 10 ? "%.2f" : "%.4f", fxMul)) \(fxCode) · ECB \(store.fx?.day ?? "")"
-                            : L("Fetching today's rates…")) {
-                            Button { picker.toggle() } label: {
-                                HStack(spacing: 7) {
-                                    Text(flag(store.currency)).font(.system(size: 15))
-                                    Text(store.currency).font(jb(12, .bold))
-                                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
-                                        .rotationEffect(.degrees(picker ? 180 : 0))
-                                }
-                                .padding(.horizontal, 14).padding(.vertical, 7)
-                                .contentShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                            .glass(Capsule(), interactive: true)
-                            .popover(isPresented: $picker, arrowEdge: .bottom) { CurrencyPicker(store: store) { picker = false } }
+                    section(L("SPEND & SHARING")) {
+                        // the code leads the subtitle, so the icon-only button can stay a flag
+                        row(L("Currency"), store.currency + " · " + (store.currency == "USD" ? L("List API prices, no exchange rates fetched")
+                            : fxCode == store.currency ? "1 USD = \(String(format: fxMul >= 10 ? "%.2f" : "%.4f", fxMul)) · ECB \(store.fx?.day ?? "")"
+                            : L("Fetching today's rates…"))) {
+                            PillButton(icon: "", emoji: flag(store.currency), label: store.currency + " ▾") { picker.toggle() }
+                                .popover(isPresented: $picker, arrowEdge: .bottom) { CurrencyPicker(store: store) { picker = false } }
                         }
                         Divider().opacity(0.4)
                         row(L("Export CSV"), L("30 days by day, account, project and model")) {
-                            PillButton(icon: "square.and.arrow.down", label: L("Export"), showsLabel: true) { Task { await store.exportCSV() } }
+                            PillButton(icon: "square.and.arrow.down", label: L("Export")) { Task { await store.exportCSV() } }
                         }
                         Divider().opacity(0.4)
                         row(L("Year in review"), L("Wrapped card with streaks and %d/%d achievements", (store.demoUnlocked ?? Set(UserDefaults.standard.stringArray(forKey: "achievements") ?? [])).count, achievements.count)) {
-                            PillButton(icon: "gift.fill", label: L("Create"), tint: gold, showsLabel: true) {
+                            PillButton(icon: "gift.fill", label: L("Create"), tint: gold) {
                                 exportWrapped(store, year: wrappedYear() ?? Calendar.current.component(.year, from: Date()))
                             }
                         }
@@ -569,6 +559,7 @@ struct NeonToggle: ToggleStyle {
 /// the icon picks up the neon gradient and the capsule glows. `showsLabel` keeps the label visible.
 struct PillButton: View {
     let icon: String
+    var emoji: String? = nil // shown instead of the SF Symbol, e.g. a currency flag
     let label: String
     var tint: [Color] = neon
     var showsLabel = false
@@ -580,7 +571,7 @@ struct PillButton: View {
         let grad = LinearGradient(colors: tint, startPoint: .leading, endPoint: .trailing)
         Button(action: action) {
             HStack(spacing: 7) {
-                Image(systemName: icon).font(.system(size: 12, weight: .semibold))
+                if let emoji { Text(emoji).font(.system(size: 15)) } else { Image(systemName: icon).font(.system(size: 12, weight: .semibold)) }
                 if open {
                     Text(label).font(jb(11, .semibold)).lineLimit(1).fixedSize()
                         .transition(.opacity.combined(with: .move(edge: .trailing)))
