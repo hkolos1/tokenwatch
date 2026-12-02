@@ -529,28 +529,41 @@ struct CurrencyPicker: View {
 
 /// Brand switch: neon gradient track with glow when on, quiet glass when off, spring knob.
 struct NeonToggle: ToggleStyle {
-    func makeBody(configuration c: Configuration) -> some View {
+    func makeBody(configuration c: Configuration) -> some View { NeonSwitch(c: c) }
+}
+
+/// The switch itself. Animates on the value, not on the tap, because most toggles are bound to
+/// @AppStorage, whose writes land outside any withAnimation transaction.
+private struct NeonSwitch: View {
+    let c: ToggleStyleConfiguration
+    @State private var pressed = false
+
+    var body: some View {
         let on = c.isOn
-        ZStack(alignment: on ? .trailing : .leading) {
+        ZStack {
             Capsule().fill(Color.primary.opacity(0.06)).glass(Capsule())
             Capsule().fill(LinearGradient(colors: neon, startPoint: .leading, endPoint: .trailing))
-                .overlay(Capsule().stroke(.white.opacity(0.35), lineWidth: 0.75))
-                .shadow(color: neon[1].opacity(0.55), radius: 8)
+                .overlay(Capsule().stroke(.white.opacity(0.3), lineWidth: 0.75))
+                .shadow(color: neon[1].opacity(on ? 0.35 : 0), radius: 5)
                 .opacity(on ? 1 : 0)
-            Circle()
+            Capsule()
                 .fill(LinearGradient(colors: [.white, Color(white: 0.9)], startPoint: .top, endPoint: .bottom))
                 .overlay {
                     Image(systemName: "checkmark").font(.system(size: 9, weight: .heavy))
                         .foregroundStyle(LinearGradient(colors: neon.reversed(), startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .opacity(on ? 1 : 0).scaleEffect(on ? 1 : 0.4)
+                        .opacity(on ? 1 : 0).scaleEffect(on ? 1 : 0.3)
                 }
-                .shadow(color: .black.opacity(0.28), radius: 2, y: 1)
-                .shadow(color: on ? neon[0].opacity(0.6) : .clear, radius: 6)
-                .padding(3)
+                .frame(width: pressed ? 27 : 22, height: 22) // knob stretches a little while pressed, like the system switch
+                .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
+                .offset(x: on ? 10 - (pressed ? 2.5 : 0) : -10 + (pressed ? 2.5 : 0))
         }
         .frame(width: 48, height: 28)
         .contentShape(Capsule())
-        .onTapGesture { withAnimation(.spring(response: 0.32, dampingFraction: 0.68)) { c.isOn.toggle() } }
+        .animation(.spring(response: 0.38, dampingFraction: 0.78), value: on)
+        .animation(.easeOut(duration: 0.15), value: pressed)
+        .gesture(DragGesture(minimumDistance: 0)
+            .onChanged { _ in pressed = true }
+            .onEnded { _ in pressed = false; c.isOn.toggle() })
         .accessibilityRepresentation { Toggle(isOn: c.$isOn) { c.label } }
     }
 }
