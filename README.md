@@ -14,7 +14,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/stack-light.svg">
-  <img src="docs/images/stack-dark.svg" height="48" alt="macOS, Swift, GitHub, Bash, SwiftUI, Liquid Glass, Siri, Shortcuts, Swift Charts, Keychain">
+  <img src="docs/images/stack-dark.svg" height="48" alt="macOS, Swift, Xcode, Siri, Shortcuts, Claude, GitHub, Bash">
 </picture>
 
 <br><br>
