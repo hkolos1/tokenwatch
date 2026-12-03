@@ -83,7 +83,7 @@
 
 ## Install
 
-1. Download `TokenWatch-0.1.dmg` from [Releases](https://github.com/hkolos1/tokenwatch/releases/latest) and drag **TokenWatch** into **Applications**.
+1. Download the latest `TokenWatch-*.dmg` from [Releases](https://github.com/hkolos1/tokenwatch/releases/latest) and drag **TokenWatch** into **Applications**.
 2. Open it. macOS says it *could not verify TokenWatch is free of malware*. Click **Done**.
 3. Open **System Settings › Privacy & Security**, scroll to *"TokenWatch" was blocked*, click **Open Anyway** and confirm with your password.
 
